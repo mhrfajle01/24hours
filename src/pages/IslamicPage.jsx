@@ -323,7 +323,7 @@ export default function IslamicPage({ currentUser, onBack }) {
     try {
       const params = new URLSearchParams(window.location.search);
       const tab = params.get('tab');
-      return ['daily', 'amol', 'qaza', 'tasbih', 'report'].includes(tab) ? tab : 'daily';
+      return ['daily', 'amol', 'qaza', 'tasbih', 'dua', 'report'].includes(tab) ? tab : 'daily';
     } catch {
       return 'daily';
     }
@@ -1043,6 +1043,7 @@ export default function IslamicPage({ currentUser, onBack }) {
                   { id: 'amol', label: 'আমল ও মুহাসাবা', icon: 'bi-check2-circle' },
                   { id: 'qaza', label: 'কাযা ট্র্যাকার', icon: 'bi-arrow-counterclockwise', badge: Object.values(qazaUmri).reduce((a, b) => a + (Number(b) || 0), 0) || null, badgeDanger: true },
                   { id: 'tasbih', label: 'ডিজিটাল তাসবিহ', icon: 'bi-fingerprint' },
+                  { id: 'dua', label: 'দোয়া ও মুনাজাত', icon: 'bi-journal-bookmark-fill', badge: customDuas.length || null },
                   { id: 'report', label: 'ড্যাশবোর্ড রিপোর্ট', icon: 'bi-bar-chart-fill' }
                 ].map(t => {
                   const isActive = activeTab === t.id;
@@ -1171,6 +1172,7 @@ export default function IslamicPage({ currentUser, onBack }) {
                   {activeTab === 'amol' && 'আমল ও মুহাসাবা'}
                   {activeTab === 'qaza' && 'কাযা ট্র্যাকার'}
                   {activeTab === 'tasbih' && 'ডিজিটাল তাসবিহ'}
+                  {activeTab === 'dua' && 'দোয়া ও মুনাজাত'}
                   {activeTab === 'report' && 'ড্যাশবোর্ড রিপোর্ট'}
                 </span>
               </div>
@@ -1451,7 +1453,8 @@ export default function IslamicPage({ currentUser, onBack }) {
           ) : null;
         })()}
 
-        {/* Top Prominent Dua Section (Hero Card - Mobile Responsive) */}
+        {/* Top Prominent Dua Section (Dedicated Dua Tab) */}
+        {activeTab === 'dua' && (
         <div style={{ background: 'linear-gradient(135deg, #FFFBEB 0%, #ECFDF5 100%)', border: '1px solid #FDE68A', borderRadius: 16, padding: '14px 16px', marginBottom: 14, boxShadow: '0 4px 15px rgba(217,119,6,0.06)' }}>
           {/* Row 1: Category badge + Counter + Action buttons */}
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, marginBottom: 8 }}>
@@ -1578,8 +1581,10 @@ export default function IslamicPage({ currentUser, onBack }) {
             )}
           </div>
         </div>
+        )}
 
         {/* Date Selector & Past Navigation Bar */}
+        {activeTab !== 'dua' && (
         <div style={{ background: '#fff', border: '1px solid #D1FAE5', borderRadius: 14, padding: '8px 12px', marginBottom: 14, display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8, boxShadow: '0 2px 8px rgba(0,0,0,0.02)' }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
             <button
@@ -1645,6 +1650,7 @@ export default function IslamicPage({ currentUser, onBack }) {
             </div>
           )}
         </div>
+        )}
 
         {/* Navigation Tabs - Hidden in favor of Sidebar */}
         <div className="d-none">
@@ -1653,6 +1659,7 @@ export default function IslamicPage({ currentUser, onBack }) {
             { id: 'amol', label: '📿 আমল ও মুহাসাবা', icon: 'bi-check2-circle' },
             { id: 'qaza', label: '⏳ কাযা ট্র্যাকার', icon: 'bi-arrow-counterclockwise' },
             { id: 'tasbih', label: '🤲 তাসবিহ', icon: 'bi-fingerprint' },
+            { id: 'dua', label: '🤲 দোয়া', icon: 'bi-journal-bookmark' },
             { id: 'report', label: '📊 ড্যাশবোর্ড রিপোর্ট', icon: 'bi-graph-up' }
           ].map(t => (
             <button
@@ -1780,42 +1787,101 @@ export default function IslamicPage({ currentUser, onBack }) {
                 {PRAYERS_META.map(p => {
                   const waqtTime = timings?.[p.key] ? timings[p.key].split(' ')[0] : p.defaultTime;
                   const jTime = jamatTimes[p.id];
-                  const st = todayLog[p.id];
+                  const entry = todayLog[p.id];
+                  const st = getStatus(entry);
+                  const isQaza = entry?.isQazaRecovered === true;
+                  const markedAt = typeof entry === 'object' ? entry?.markedAt : null;
+                  const markedTimeStr = markedAt
+                    ? new Date(markedAt).toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', hour12: true })
+                    : '';
                   const isFriday = new Date(selectedDate).getDay() === 5;
                   const isJumuah = isFriday && p.id === 'dhuhr';
                   const prayerTitle = isJumuah ? "জুমু'আ" : p.bn;
 
+                  const rowTheme = isQaza
+                    ? { bg: '#FFFBEB', border: '#FDE68A', accent: '#D97706', iconColor: '#D97706', badgeText: '⏳ কাযা আদায়', badgeBg: '#FEF3C7', badgeColor: '#B45309' }
+                    : st === 'jamat'
+                    ? { bg: '#ECFDF5', border: '#A7F3D0', accent: '#059669', iconColor: '#059669', badgeText: '✔ জামাত', badgeBg: '#D1FAE5', badgeColor: '#065F46' }
+                    : st === 'alone'
+                    ? { bg: '#F0F9FF', border: '#BAE6FD', accent: '#0284C7', iconColor: '#0284C7', badgeText: '✔ একাকী', badgeBg: '#E0F2FE', badgeColor: '#0369A1' }
+                    : st === 'missed'
+                    ? { bg: '#FEF2F2', border: '#FECACA', accent: '#DC2626', iconColor: '#DC2626', badgeText: '❌ মিসড', badgeBg: '#FEE2E2', badgeColor: '#991B1B' }
+                    : isJumuah
+                    ? { bg: '#FFFBEB', border: '#FDE68A', accent: '#F59E0B', iconColor: '#D97706', badgeText: null }
+                    : { bg: '#F8FAFC', border: '#E2E8F0', accent: null, iconColor: '#64748B', badgeText: null };
+
                   return (
-                    <div key={p.id} style={{ padding: '10px 12px', borderRadius: 12, border: st ? '1px solid #10B981' : isJumuah ? '1px solid #FDE68A' : '1px solid #E2E8F0', background: st === 'jamat' ? '#ECFDF5' : st === 'alone' ? '#EFF6FF' : isJumuah ? '#FFFBEB' : '#F8FAFC', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
+                    <div
+                      key={p.id}
+                      style={{
+                        padding: '10px 12px',
+                        borderRadius: 12,
+                        border: `1px solid ${rowTheme.border}`,
+                        borderLeft: rowTheme.accent ? `4px solid ${rowTheme.accent}` : `1px solid ${rowTheme.border}`,
+                        background: rowTheme.bg,
+                        display: 'flex',
+                        justifyContent: 'space-between',
+                        alignItems: 'center',
+                        flexWrap: 'wrap',
+                        gap: 8,
+                        transition: 'all 0.2s ease'
+                      }}
+                    >
                       <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                        <i className={`bi ${isJumuah ? 'bi-star-fill text-warning' : p.icon}`} style={{ fontSize: 17, color: st === 'jamat' ? '#059669' : st === 'alone' ? '#2563EB' : '#64748B' }} />
+                        <i className={`bi ${isJumuah ? 'bi-star-fill text-warning' : p.icon}`} style={{ fontSize: 17, color: rowTheme.iconColor }} />
                         <div>
-                          <div style={{ fontWeight: 700, fontSize: 14 }}>
-                            {prayerTitle} {isJumuah && <span className="badge bg-warning text-dark ms-1" style={{ fontSize: 10 }}>মুবারক</span>} <span style={{ fontSize: 12, color: '#64748B' }}>({fmt12h(waqtTime)})</span>
+                          <div style={{ fontWeight: 700, fontSize: 14, display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 6 }}>
+                            <span>{prayerTitle}</span>
+                            {isJumuah && <span className="badge bg-warning text-dark" style={{ fontSize: 10 }}>মুবারক</span>}
+                            <span style={{ fontSize: 12, color: '#64748B', fontWeight: 600 }}>({fmt12h(waqtTime)})</span>
+                            {rowTheme.badgeText && (
+                              <span style={{ fontSize: 10, fontWeight: 800, padding: '2px 7px', borderRadius: 10, background: rowTheme.badgeBg, color: rowTheme.badgeColor }}>
+                                {rowTheme.badgeText}
+                              </span>
+                            )}
                           </div>
-                          <button
-                            type="button"
-                            onClick={() => { setEditingJamat(p.id); setJamatInput(jTime || waqtTime); }}
-                            style={{ background: 'transparent', border: 'none', padding: 0, fontSize: 11, color: '#D97706', fontWeight: 700, cursor: 'pointer' }}
-                          >
-                            {jTime ? `🕌 ${isJumuah ? "জুমু'আ" : "জামাত"}: ${fmt12h(jTime)} ✏️` : `+ ${isJumuah ? "জুমু'আর" : "জামাতের"} সময় সেট করুন`}
-                          </button>
+                          <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 8, marginTop: 2 }}>
+                            <button
+                              type="button"
+                              onClick={() => { setEditingJamat(p.id); setJamatInput(jTime || waqtTime); }}
+                              style={{ background: 'transparent', border: 'none', padding: 0, fontSize: 11, color: '#D97706', fontWeight: 700, cursor: 'pointer' }}
+                            >
+                              {jTime ? `🕌 ${isJumuah ? "জুমু'আ" : "জামাত"}: ${fmt12h(jTime)} ✏️` : `+ ${isJumuah ? "জুমু'আর" : "জামাতের"} সময় সেট করুন`}
+                            </button>
+                            {markedTimeStr && (
+                              <span style={{ fontSize: 10, color: '#64748B', fontWeight: 600 }}>
+                                • লগ: {markedTimeStr}
+                              </span>
+                            )}
+                          </div>
                         </div>
                       </div>
                       <div style={{ display: 'flex', gap: 6 }}>
                         <button
                           type="button"
                           onClick={() => setPrayerStatus(p.id, 'jamat')}
-                          style={{ padding: '5px 10px', borderRadius: 8, border: '1px solid #A7F3D0', background: st === 'jamat' ? '#059669' : '#fff', color: st === 'jamat' ? '#fff' : '#065F46', fontSize: 11, fontWeight: 700, cursor: 'pointer' }}
+                          style={{
+                            padding: '5px 10px', borderRadius: 8, border: '1px solid #A7F3D0',
+                            background: st === 'jamat' ? '#059669' : '#fff',
+                            color: st === 'jamat' ? '#fff' : '#065F46',
+                            fontSize: 11, fontWeight: 700, cursor: 'pointer',
+                            boxShadow: st === 'jamat' ? '0 2px 6px rgba(5,150,105,0.25)' : 'none'
+                          }}
                         >
-                          {isJumuah ? "🕌 জুমু'আ জামাত" : '🕌 জামাত'}
+                          {st === 'jamat' ? '✔ ' : ''}{isJumuah ? "🕌 জুমু'আ জামাত" : '🕌 জামাত'}
                         </button>
                         <button
                           type="button"
                           onClick={() => setPrayerStatus(p.id, 'alone')}
-                          style={{ padding: '5px 10px', borderRadius: 8, border: '1px solid #BFDBFE', background: st === 'alone' ? '#2563EB' : '#fff', color: st === 'alone' ? '#fff' : '#1E40AF', fontSize: 11, fontWeight: 700, cursor: 'pointer' }}
+                          style={{
+                            padding: '5px 10px', borderRadius: 8, border: '1px solid #BFDBFE',
+                            background: st === 'alone' && !isQaza ? '#0284C7' : '#fff',
+                            color: st === 'alone' && !isQaza ? '#fff' : '#1E40AF',
+                            fontSize: 11, fontWeight: 700, cursor: 'pointer',
+                            boxShadow: st === 'alone' && !isQaza ? '0 2px 6px rgba(2,132,199,0.25)' : 'none'
+                          }}
                         >
-                          {isJumuah ? '🧍 একাকী যোহর' : '🧍 একাকী'}
+                          {st === 'alone' && !isQaza ? '✔ ' : ''}{isJumuah ? '🧍 একাকী যোহর' : '🧍 একাকী'}
                         </button>
                         <button
                           type="button"
@@ -1828,9 +1894,15 @@ export default function IslamicPage({ currentUser, onBack }) {
                               setManualCustomReason('');
                             }
                           }}
-                          style={{ padding: '5px 10px', borderRadius: 8, border: '1px solid #FECACA', background: st === 'missed' ? '#DC2626' : '#fff', color: st === 'missed' ? '#fff' : '#991B1B', fontSize: 11, fontWeight: 700, cursor: 'pointer' }}
+                          style={{
+                            padding: '5px 10px', borderRadius: 8, border: '1px solid #FECACA',
+                            background: st === 'missed' ? '#DC2626' : '#fff',
+                            color: st === 'missed' ? '#fff' : '#991B1B',
+                            fontSize: 11, fontWeight: 700, cursor: 'pointer',
+                            boxShadow: st === 'missed' ? '0 2px 6px rgba(220,38,38,0.25)' : 'none'
+                          }}
                         >
-                          {isJumuah ? "❌ জুমু'আ মিস" : '❌ মিস'}
+                          {st === 'missed' ? '✔ ' : ''}{isJumuah ? "❌ জুমু'আ মিস" : '❌ মিস'}
                         </button>
                       </div>
                     </div>
@@ -2419,6 +2491,7 @@ export default function IslamicPage({ currentUser, onBack }) {
                 { id: 'amol', label: 'আমল ও মুহাসাবা', icon: 'bi-check2-circle' },
                 { id: 'qaza', label: 'কাযা ট্র্যাকার', icon: 'bi-arrow-counterclockwise', badge: Object.values(qazaUmri).reduce((a, b) => a + (Number(b) || 0), 0) || null, badgeDanger: true },
                 { id: 'tasbih', label: 'ডিজিটাল তাসবিহ', icon: 'bi-fingerprint' },
+                { id: 'dua', label: 'দোয়া ও মুনাজাত', icon: 'bi-journal-bookmark-fill', badge: customDuas.length || null },
                 { id: 'report', label: 'ড্যাশবোর্ড রিপোর্ট', icon: 'bi-bar-chart-fill' }
               ].map(t => {
                 const isActive = activeTab === t.id;
