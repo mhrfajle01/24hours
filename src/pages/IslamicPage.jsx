@@ -63,6 +63,14 @@ const calculateSalatStreaks = (history, todayKey) => {
       count++;
       d.setDate(d.getDate() - 1);
     } else {
+      // If today's waqt is missed (explicitly marked), reset streak to 0
+      const todayWaqtStatus = todayLog?.[w];
+      const st = todayWaqtStatus && typeof todayWaqtStatus === 'object' ? todayWaqtStatus.status : todayWaqtStatus;
+      if (st === 'missed' && !todayWaqtStatus?.isQazaRecovered) {
+        waqtStreaks[w] = 0;
+        return; // Skip counting — streak broken
+      }
+      // Not yet marked today: count from yesterday backwards
       d.setDate(d.getDate() - 1);
     }
 
@@ -70,11 +78,21 @@ const calculateSalatStreaks = (history, todayKey) => {
       const y = d.getFullYear();
       const m = String(d.getMonth() + 1).padStart(2, '0');
       const day = String(d.getDate()).padStart(2, '0');
-      const dKey = `${y}-${m}-${d}`;
+      const dKey = `${y}-${m}-${day}`;
       if (isPrayed(history[dKey]?.[w])) {
         count++;
         d.setDate(d.getDate() - 1);
       } else {
+        // If day exists and this waqt was explicitly missed (not just unmarked), break streak
+        const dayLog = history[dKey];
+        if (dayLog) {
+          const waqtVal = dayLog[w];
+          const wSt = waqtVal && typeof waqtVal === 'object' ? waqtVal.status : waqtVal;
+          if (wSt === 'missed' && !waqtVal?.isQazaRecovered) {
+            break; // Confirmed miss — streak ends
+          }
+        }
+        // No record for this day at all — stop counting (can't assume they prayed)
         break;
       }
     }
@@ -1226,7 +1244,9 @@ export default function IslamicPage({ currentUser, onBack }) {
                     {count}d
                   </div>
                   {isDoneToday && (
-                    <div style={{ fontSize: 9, color: '#10B981', fontWeight: 800 }}>✔ আজ</div>
+                    <div style={{ fontSize: 9, color: '#10B981', fontWeight: 800 }}>
+                      {selectedDate === bd.todayKey ? '✔ আজ' : '✔ আদায়'}
+                    </div>
                   )}
                 </div>
               );
