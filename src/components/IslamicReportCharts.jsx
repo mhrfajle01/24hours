@@ -51,14 +51,31 @@ export default function IslamicReportCharts({
   const totalPolyline = points.map(p => `${p.x},${p.yTotal}`).join(' ');
   const jamatPolyline = points.map(p => `${p.x},${p.yJamat}`).join(' ');
 
-  // Missed reason breakdown
+  // Missed reason breakdown strictly bound to current filterMissed count
   const reasonMap = {};
-  missedLog.forEach(m => {
-    if (m.reason) {
-      reasonMap[m.reason] = (reasonMap[m.reason] || 0) + 1;
+  if (filterMissed > 0) {
+    filteredDates.forEach(dKey => {
+      const sDay = salatHistory[dKey] || {};
+      Object.values(sDay).forEach(entry => {
+        const st = entry && typeof entry === 'object' ? entry.status : entry;
+        if (st === 'missed') {
+          const r = (entry && typeof entry === 'object' && entry.missedReason) ? entry.missedReason : 'অন্যান্য';
+          reasonMap[r] = (reasonMap[r] || 0) + 1;
+        }
+      });
+    });
+
+    // If reasonMap is still empty (e.g. legacy plain strings), get from unrecovered missedLog
+    if (Object.keys(reasonMap).length === 0 && missedLog) {
+      missedLog.forEach(m => {
+        if (!m.recovered && m.reason && filteredDates.includes(m.date)) {
+          reasonMap[m.reason] = (reasonMap[m.reason] || 0) + 1;
+        }
+      });
     }
-  });
-  const sortedReasons = Object.entries(reasonMap).sort((a, b) => b[1] - a[1]).slice(0, 4);
+  }
+
+  const sortedReasons = Object.entries(reasonMap).sort((a, b) => b[1] - a[1]);
 
   return (
     <div className="d-flex flex-column gap-3 mb-3">
@@ -206,8 +223,8 @@ export default function IslamicReportCharts({
 
       {/* 3. Missed Reason Pie/Donut Chart & Muhasaba Breakdown */}
       {(() => {
-        const totalMissedCount = sortedReasons.reduce((acc, curr) => acc + curr[1], 0);
-        if (totalMissedCount === 0) {
+        const totalMissedCount = filterMissed > 0 ? sortedReasons.reduce((acc, curr) => acc + curr[1], 0) : 0;
+        if (filterMissed === 0 || totalMissedCount === 0) {
           return (
             <div className="p-3 rounded-3 border text-center" style={{ background: '#ECFDF5', borderColor: '#A7F3D0' }}>
               <i className="bi bi-check-circle-fill text-success fs-5 d-block mb-1" />

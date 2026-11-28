@@ -5,6 +5,85 @@ import SalatPendingReviewModal from '../components/SalatPendingReviewModal';
 import IslamicReportCharts from '../components/IslamicReportCharts';
 import { sendLocalNotification, requestNotificationPermission } from '../utils/notifications';
 
+// Smart Streak Calculator (Grand 5/5 Streak + Individual 5 Waqt Streaks)
+const calculateSalatStreaks = (history, todayKey) => {
+  const isPrayed = (val) => {
+    if (!val) return false;
+    const st = typeof val === 'object' ? val.status : val;
+    // Jamat, Alone or Qaza Recovered counts as fulfilled prayer!
+    return st === 'jamat' || st === 'alone' || val.isQazaRecovered === true;
+  };
+
+  const isDayFull = (dayLog) => {
+    if (!dayLog) return false;
+    return ['fajr', 'dhuhr', 'asr', 'maghrib', 'isha'].every(w => isPrayed(dayLog[w]));
+  };
+
+  const hasUnrecoveredMiss = (dayLog) => {
+    if (!dayLog) return false;
+    return ['fajr', 'dhuhr', 'asr', 'maghrib', 'isha'].some(w => {
+      const st = typeof dayLog[w] === 'object' ? dayLog[w]?.status : dayLog[w];
+      return st === 'missed' && !dayLog[w]?.isQazaRecovered;
+    });
+  };
+
+  // Grand Streak Calculation (Consecutive days 5/5)
+  let grandStreak = 0;
+  const todayLog = history[todayKey];
+  const todayDone = isDayFull(todayLog);
+  const todayHasMiss = hasUnrecoveredMiss(todayLog);
+
+  let cur = new Date(todayKey + 'T00:00:00');
+  if (todayDone) {
+    grandStreak++;
+    cur.setDate(cur.getDate() - 1);
+  } else {
+    cur.setDate(cur.getDate() - 1);
+  }
+
+  while (true) {
+    const y = cur.getFullYear();
+    const m = String(cur.getMonth() + 1).padStart(2, '0');
+    const d = String(cur.getDate()).padStart(2, '0');
+    const dKey = `${y}-${m}-${d}`;
+    if (isDayFull(history[dKey])) {
+      grandStreak++;
+      cur.setDate(cur.getDate() - 1);
+    } else {
+      break;
+    }
+  }
+
+  // Individual Waqt Streaks (Continuous chain of that specific waqt)
+  const waqtStreaks = {};
+  ['fajr', 'dhuhr', 'asr', 'maghrib', 'isha'].forEach(w => {
+    let count = 0;
+    let d = new Date(todayKey + 'T00:00:00');
+    if (isPrayed(todayLog?.[w])) {
+      count++;
+      d.setDate(d.getDate() - 1);
+    } else {
+      d.setDate(d.getDate() - 1);
+    }
+
+    while (true) {
+      const y = d.getFullYear();
+      const m = String(d.getMonth() + 1).padStart(2, '0');
+      const day = String(d.getDate()).padStart(2, '0');
+      const dKey = `${y}-${m}-${d}`;
+      if (isPrayed(history[dKey]?.[w])) {
+        count++;
+        d.setDate(d.getDate() - 1);
+      } else {
+        break;
+      }
+    }
+    waqtStreaks[w] = count;
+  });
+
+  return { grandStreak, waqtStreaks, todayDone, todayHasMiss };
+};
+
 const PRAYERS_META = [
   { id: 'fajr', key: 'Fajr', name: 'Fajr', bn: 'ফজর', defaultTime: '05:05', icon: 'bi-sunrise' },
   { id: 'dhuhr', key: 'Dhuhr', name: 'Dhuhr', bn: 'যোহর', defaultTime: '11:55', icon: 'bi-sun' },
@@ -344,6 +423,11 @@ export default function IslamicPage({ currentUser, onBack }) {
     setDoc(doc(db, 'islamicHub', currentUser.uid), { ...patch, updatedAt: Date.now() }, { merge: true }).catch(() => {});
   };
 
+  // Calculate live dynamic streaks
+  const salatStreaks = React.useMemo(() => {
+    return calculateSalatStreaks(salatHistory, bd.todayKey);
+  }, [salatHistory, bd.todayKey]);
+
   const todayLog = salatHistory[selectedDate] || {};
   const todayAmol = amolHistory[selectedDate] || {};
 
@@ -367,18 +451,42 @@ export default function IslamicPage({ currentUser, onBack }) {
   };
 
   const recoverMissedLogItem = (item) => {
-    const nextList = missedLog.map(m => m.id === item.id ? { ...m, recovered: !m.recovered, recoveredAt: !m.recovered ? Date.now() : null } : m);
+    const nextRecovered = !item.recovered;
+    const nextList = missedLog.map(m => m.id === item.id ? { ...m, recovered: nextRecovered, recoveredAt: nextRecovered ? Date.now() : null } : m);
     setMissedLog(nextList);
     try { localStorage.setItem('islamic_missed_log', JSON.stringify(nextList)); } catch {}
 
-    const delta = !item.recovered ? -1 : 1;
+    const delta = nextRecovered ? -1 : 1;
     const nextVal = Math.max(0, (qazaUmri[item.waqt] || 0) + delta);
     const nextQ = { ...qazaUmri, [item.waqt]: nextVal };
     setQazaUmri(nextQ);
     try { localStorage.setItem('islamic_qaza_umri', JSON.stringify(nextQ)); } catch {}
 
-    playTone(!item.recovered ? 'success' : 'click');
-    syncToCloud({ missedLog: nextList, qazaUmri: nextQ });
+    // Also update salatHistory for that day so charts & logs immediately reflect prayer completed!
+    let nextHist = { ...salatHistory };
+    if (nextHist[item.date]) {
+      const curEntry = nextHist[item.date][item.waqt];
+      const curSt = getStatus(curEntry);
+      if (nextRecovered && curSt === 'missed') {
+        nextHist[item.date] = {
+          ...nextHist[item.date],
+          [item.waqt]: { status: 'alone', missedReason: '', markedAt: Date.now(), isQazaRecovered: true }
+        };
+        setSalatHistory(nextHist);
+        try { localStorage.setItem('islamic_salat_history', JSON.stringify(nextHist)); } catch {}
+      } else if (!nextRecovered && curEntry?.isQazaRecovered) {
+        nextHist[item.date] = {
+          ...nextHist[item.date],
+          [item.waqt]: { status: 'missed', missedReason: item.reason, markedAt: item.timestamp }
+        };
+        setSalatHistory(nextHist);
+        try { localStorage.setItem('islamic_salat_history', JSON.stringify(nextHist)); } catch {}
+      }
+    }
+
+    playTone(nextRecovered ? 'success' : 'click');
+    const calculatedStreaks = calculateSalatStreaks(nextHist, bd.todayKey);
+    syncToCloud({ missedLog: nextList, qazaUmri: nextQ, salatHistory: nextHist, streaks: calculatedStreaks });
   };
 
   const getStatus = (val) => (val && typeof val === 'object' ? val.status : val);
@@ -397,7 +505,23 @@ export default function IslamicPage({ currentUser, onBack }) {
     let nextMissedLog = [...missedLog];
     let nextQaza = { ...qazaUmri };
 
-    if (nextStatus === 'missed') {
+    // Accidental Miss Auto-Revert Logic:
+    // If it was previously 'missed', and user now changed to jamat, alone, or unselected it
+    if (curStatus === 'missed' && nextStatus !== 'missed') {
+      // 1. Decrement qaza count by 1
+      nextQaza[id] = Math.max(0, (nextQaza[id] || 0) - 1);
+      setQazaUmri(nextQaza);
+      try { localStorage.setItem('islamic_qaza_umri', JSON.stringify(nextQaza)); } catch {}
+
+      // 2. Remove the matching unrecovered missed log for this date and waqt
+      const removeIdx = nextMissedLog.findIndex(m => m.date === selectedDate && m.waqt === id && !m.recovered);
+      if (removeIdx !== -1) {
+        nextMissedLog = nextMissedLog.filter((_, idx) => idx !== removeIdx);
+        setMissedLog(nextMissedLog);
+        try { localStorage.setItem('islamic_missed_log', JSON.stringify(nextMissedLog)); } catch {}
+      }
+    } else if (nextStatus === 'missed') {
+      // Normal miss logging
       const logEntry = {
         id: 'miss_' + Date.now() + '_' + id,
         date: selectedDate,
@@ -416,8 +540,25 @@ export default function IslamicPage({ currentUser, onBack }) {
       try { localStorage.setItem('islamic_qaza_umri', JSON.stringify(nextQaza)); } catch {}
     }
 
-    syncToCloud({ salatHistory: nextHist, missedLog: nextMissedLog, qazaUmri: nextQaza });
+    const calculatedStreaks = calculateSalatStreaks(nextHist, bd.todayKey);
+    syncToCloud({ salatHistory: nextHist, missedLog: nextMissedLog, qazaUmri: nextQaza, streaks: calculatedStreaks });
   };
+
+  // Auto-clean stale accidental missed logs on load if prayer is already prayed in salatHistory
+  useEffect(() => {
+    if (!missedLog || missedLog.length === 0) return;
+    const cleaned = missedLog.filter(item => {
+      const dayRecord = salatHistory[item.date];
+      if (!dayRecord) return true;
+      const currentSt = getStatus(dayRecord[item.waqt]);
+      return currentSt !== 'jamat' && currentSt !== 'alone';
+    });
+    if (cleaned.length !== missedLog.length) {
+      setMissedLog(cleaned);
+      try { localStorage.setItem('islamic_missed_log', JSON.stringify(cleaned)); } catch {}
+      syncToCloud({ missedLog: cleaned });
+    }
+  }, [salatHistory]);
 
   // Check pending waqts forcefully
   useEffect(() => {
@@ -522,7 +663,8 @@ export default function IslamicPage({ currentUser, onBack }) {
     try { localStorage.setItem('islamic_missed_log', JSON.stringify(nextMissedList)); } catch {}
 
     playTone('complete');
-    syncToCloud({ salatHistory: nextHist, qazaUmri: nextQaza, missedLog: nextMissedList });
+    const calculatedStreaks = calculateSalatStreaks(nextHist, bd.todayKey);
+    syncToCloud({ salatHistory: nextHist, qazaUmri: nextQaza, missedLog: nextMissedList, streaks: calculatedStreaks });
     setSalatPendingModalOpen(false);
   };
 
@@ -999,6 +1141,158 @@ export default function IslamicPage({ currentUser, onBack }) {
                 মেনু
               </button>
             </div>
+        {/* Smart Salat Streak & Consistency Calendar (Light Theme) */}
+        <div style={{
+          background: '#FFFFFF',
+          borderRadius: 16,
+          padding: '14px 16px',
+          marginBottom: 14,
+          border: '1px solid #D1FAE5',
+          boxShadow: '0 4px 15px rgba(5,150,105,0.06)'
+        }}>
+          {/* Top Bar: Grand Streak Header */}
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8, marginBottom: 12 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+              <div style={{
+                width: 42,
+                height: 42,
+                borderRadius: '50%',
+                background: 'linear-gradient(135deg, #FEF3C7 0%, #FDE68A 100%)',
+                border: '1px solid #F59E0B',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                fontSize: 20
+              }}>
+                🔥
+              </div>
+              <div>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                  <span style={{ fontSize: 18, fontWeight: 900, color: '#B45309', letterSpacing: '-0.3px' }}>
+                    {salatStreaks.grandStreak} দিন
+                  </span>
+                  <span style={{ fontSize: 10.5, background: '#ECFDF5', color: '#065F46', border: '1px solid #A7F3D0', padding: '2px 8px', borderRadius: 20, fontWeight: 700 }}>
+                    ধারাবাহিক সালাত স্ট্রিক
+                  </span>
+                </div>
+                <div style={{ fontSize: 11, color: '#64748B', marginTop: 1 }}>
+                  {salatStreaks.todayDone 
+                    ? '🎉 মাশাআল্লাহ! আজকের ৫/৫ ওয়াক্ত সম্পন্ন' 
+                    : salatStreaks.todayHasMiss
+                    ? '⚠️ কাযা বাকি আছে — কাযা আদায় করে স্ট্রিক রক্ষা করুন'
+                    : 'আজকের ৫ ওয়াক্ত সম্পন্ন করে স্ট্রিক ধরে রাখুন'}
+                </div>
+              </div>
+            </div>
+
+            <div style={{ textAlign: 'right' }}>
+              <span className="badge rounded-pill" style={{ background: '#FEF3C7', color: '#B45309', fontSize: 10.5, border: '1px solid #FDE68A' }}>
+                {salatStreaks.grandStreak >= 40 ? '🏆 তাকবীরে উলা বিজয়ী' : salatStreaks.grandStreak >= 21 ? '💎 মুহাফিজ' : salatStreaks.grandStreak >= 7 ? '⭐ মুস্তাকিম' : '🌱 মুহসিন'}
+              </span>
+            </div>
+          </div>
+
+          {/* 5 Individual Waqt Streak Pills (Light Theme) */}
+          <div style={{
+            display: 'grid',
+            gridTemplateColumns: 'repeat(5, 1fr)',
+            gap: 6,
+            marginBottom: 12
+          }}>
+            {[
+              { id: 'fajr', name: 'ফজর', icon: '🌅' },
+              { id: 'dhuhr', name: new Date(selectedDate).getDay() === 5 ? "জুমু'আ" : 'যোহর', icon: '☀️' },
+              { id: 'asr', name: 'আসর', icon: '🌤️' },
+              { id: 'maghrib', name: 'মাগরিব', icon: '🌇' },
+              { id: 'isha', name: 'এশা', icon: '🌙' }
+            ].map(w => {
+              const count = salatStreaks.waqtStreaks[w.id] || 0;
+              const isDoneToday = todayLog[w.id] && (todayLog[w.id] === 'jamat' || todayLog[w.id] === 'alone' || todayLog[w.id]?.status === 'jamat' || todayLog[w.id]?.status === 'alone');
+
+              return (
+                <div
+                  key={w.id}
+                  style={{
+                    background: isDoneToday ? '#ECFDF5' : '#F8FAFC',
+                    border: isDoneToday ? '1px solid #A7F3D0' : '1px solid #E2E8F0',
+                    borderRadius: 10,
+                    padding: '6px 2px',
+                    textAlign: 'center'
+                  }}
+                >
+                  <div style={{ fontSize: 13, marginBottom: 2 }}>{w.icon}</div>
+                  <div style={{ fontSize: 10, color: isDoneToday ? '#065F46' : '#64748B', fontWeight: 700 }}>{w.name}</div>
+                  <div style={{ fontSize: 14, fontWeight: 900, color: count > 0 ? '#059669' : '#94A3B8', lineHeight: 1.2 }}>
+                    {count}d
+                  </div>
+                  {isDoneToday && (
+                    <div style={{ fontSize: 9, color: '#10B981', fontWeight: 800 }}>✔ আজ</div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+
+          {/* 14-Day Consistency Heatmap / Calendar Strip (Light Theme) */}
+          <div style={{ borderTop: '1px solid #F1F5F9', paddingTop: 10 }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
+              <span style={{ fontSize: 10.5, fontWeight: 800, color: '#475569', textTransform: 'uppercase', letterSpacing: '0.4px' }}>
+                📅 বিগত ১৪ দিনের সালাত কন্সিস্টেন্সি
+              </span>
+              <span style={{ fontSize: 10, color: '#64748B' }}>৫ ওয়াক্ত সম্পন্ন = গাঢ় সবুজ</span>
+            </div>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(14, 1fr)', gap: 4 }}>
+              {(() => {
+                const today = new Date(bd.todayKey + 'T00:00:00');
+                const days = [];
+                for (let i = 13; i >= 0; i--) {
+                  const d = new Date(today);
+                  d.setDate(d.getDate() - i);
+                  const y = d.getFullYear();
+                  const m = String(d.getMonth() + 1).padStart(2, '0');
+                  const dayNum = String(d.getDate()).padStart(2, '0');
+                  const dKey = `${y}-${m}-${dayNum}`;
+                  const s = salatHistory[dKey] || {};
+                  const prayedCount = ['fajr', 'dhuhr', 'asr', 'maghrib', 'isha'].filter(w => {
+                    const st = typeof s[w] === 'object' ? s[w]?.status : s[w];
+                    return st === 'jamat' || st === 'alone' || s[w]?.isQazaRecovered;
+                  }).length;
+                  const isFull = prayedCount === 5;
+                  const isToday = dKey === bd.todayKey;
+                  days.push({ dKey, dayNum, prayedCount, isFull, isToday });
+                }
+                return days.map(d => {
+                  const bg = d.isFull ? '#10B981' : d.prayedCount >= 3 ? '#6EE7B7' : d.prayedCount > 0 ? '#A7F3D0' : '#F1F5F9';
+                  const border = d.isToday ? '2px solid #059669' : '1px solid #E2E8F0';
+                  return (
+                    <div
+                      key={d.dKey}
+                      onClick={() => { setSelectedDate(d.dKey); playTone('click'); }}
+                      title={`${d.dKey}: ${d.prayedCount}/৫ ওয়াক্ত সম্পন্ন`}
+                      style={{
+                        height: 24,
+                        borderRadius: 6,
+                        background: bg,
+                        border: border,
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        cursor: 'pointer',
+                        fontSize: 9,
+                        fontWeight: 700,
+                        color: d.isFull ? '#fff' : '#475569',
+                        boxShadow: d.isToday ? '0 0 5px rgba(5,150,105,0.4)' : 'none'
+                      }}
+                    >
+                      {parseInt(d.dayNum, 10)}
+                    </div>
+                  );
+                });
+              })()}
+            </div>
+          </div>
+        </div>
+
         {/* Triple Calendar Card: English + Arabic Hijri + Bangla */}
         <div style={{ background: '#fff', border: '1px solid #D1FAE5', borderRadius: 16, padding: '14px 16px', marginBottom: 14, boxShadow: '0 4px 15px rgba(5,150,105,0.06)' }}>
           <div style={{ fontSize: 11, fontWeight: 700, color: '#059669', textTransform: 'uppercase', letterSpacing: '0.5px', marginBottom: 4 }}>আজকের তারিখ (বাংলাদেশ)</div>
@@ -1654,13 +1948,28 @@ export default function IslamicPage({ currentUser, onBack }) {
                   📋 মিস হওয়া ওয়াক্তের কারণ ও কাযা তালিকা ({missedLog.filter(m => !m.recovered).length}টি অনিষ্পন্ন)
                 </span>
               </div>
-              {missedLog.length === 0 ? (
-                <div style={{ textAlign: 'center', padding: '16px', background: '#F8FAFC', borderRadius: 10, color: '#64748B', fontSize: 12 }}>
-                  আলহামদুলিল্লাহ, সাম্প্রতিক সময়ে কোনো সালাত মিস হওয়ার রেকর্ড নেই।
-                </div>
-              ) : (
-                <div style={{ display: 'flex', flexDirection: 'column', gap: 6, maxHeight: 280, overflowY: 'auto' }}>
-                  {missedLog.map(item => {
+              {(() => {
+                // Filter out any stale/accidental missed logs where the user subsequently prayed (jamat/alone)
+                const activeMissedLogs = missedLog.filter(item => {
+                  const dayRecord = salatHistory[item.date];
+                  if (!dayRecord) return true;
+                  const currentSt = getStatus(dayRecord[item.waqt]);
+                  // If current status is jamat or alone, this was a mistake and should NOT show in Qaza
+                  if (currentSt === 'jamat' || currentSt === 'alone') return false;
+                  return true;
+                });
+
+                if (activeMissedLogs.length === 0) {
+                  return (
+                    <div style={{ textAlign: 'center', padding: '16px', background: '#F8FAFC', borderRadius: 10, color: '#64748B', fontSize: 12 }}>
+                      আলহামদুলিল্লাহ, কোনো সালাত মিস হওয়ার রেকর্ড নেই।
+                    </div>
+                  );
+                }
+
+                return (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 6, maxHeight: 280, overflowY: 'auto' }}>
+                    {activeMissedLogs.map(item => {
                     const waqtNames = { fajr: 'ফজর', dhuhr: 'যোহর', asr: 'আসর', maghrib: 'মাগরিব', isha: 'এশা', witr: 'বিতর' };
                     return (
                       <div
@@ -1705,8 +2014,9 @@ export default function IslamicPage({ currentUser, onBack }) {
                       </div>
                     );
                   })}
-                </div>
-              )}
+                  </div>
+                );
+              })()}
             </div>
           </div>
         )}
