@@ -56,6 +56,13 @@ const calculateSalatStreaks = (history, todayKey) => {
 
   // Individual Waqt Streaks (Continuous chain of that specific waqt)
   const waqtStreaks = {};
+  const jamatStreaks = {};
+  const isJamat = (val) => {
+    if (!val) return false;
+    const st = typeof val === 'object' ? val.status : val;
+    return st === 'jamat';
+  };
+
   ['fajr', 'dhuhr', 'asr', 'maghrib', 'isha'].forEach(w => {
     let count = 0;
     let d = new Date(todayKey + 'T00:00:00');
@@ -68,6 +75,7 @@ const calculateSalatStreaks = (history, todayKey) => {
       const st = todayWaqtStatus && typeof todayWaqtStatus === 'object' ? todayWaqtStatus.status : todayWaqtStatus;
       if (st === 'missed' && !todayWaqtStatus?.isQazaRecovered) {
         waqtStreaks[w] = 0;
+        jamatStreaks[w] = 0;
         return; // Skip counting — streak broken
       }
       // Not yet marked today: count from yesterday backwards
@@ -83,23 +91,40 @@ const calculateSalatStreaks = (history, todayKey) => {
         count++;
         d.setDate(d.getDate() - 1);
       } else {
-        // If day exists and this waqt was explicitly missed (not just unmarked), break streak
-        const dayLog = history[dKey];
-        if (dayLog) {
-          const waqtVal = dayLog[w];
-          const wSt = waqtVal && typeof waqtVal === 'object' ? waqtVal.status : waqtVal;
-          if (wSt === 'missed' && !waqtVal?.isQazaRecovered) {
-            break; // Confirmed miss — streak ends
-          }
-        }
-        // No record for this day at all — stop counting (can't assume they prayed)
         break;
       }
     }
     waqtStreaks[w] = count;
+
+    // Jamat-only consecutive streak for this waqt
+    let jCount = 0;
+    let jd = new Date(todayKey + 'T00:00:00');
+    if (isJamat(todayLog?.[w])) {
+      jCount++;
+      jd.setDate(jd.getDate() - 1);
+    } else if (todayLog?.[w]) {
+      // Marked today as alone/missed — Jamat streak is 0
+      jamatStreaks[w] = 0;
+      return;
+    } else {
+      jd.setDate(jd.getDate() - 1);
+    }
+    while (true) {
+      const y = jd.getFullYear();
+      const m = String(jd.getMonth() + 1).padStart(2, '0');
+      const day = String(jd.getDate()).padStart(2, '0');
+      const dKey = `${y}-${m}-${day}`;
+      if (isJamat(history[dKey]?.[w])) {
+        jCount++;
+        jd.setDate(jd.getDate() - 1);
+      } else {
+        break;
+      }
+    }
+    jamatStreaks[w] = jCount;
   });
 
-  return { grandStreak, waqtStreaks, todayDone, todayHasMiss };
+  return { grandStreak, waqtStreaks, jamatStreaks, todayDone, todayHasMiss };
 };
 
 const PRAYERS_META = [
@@ -1225,27 +1250,47 @@ export default function IslamicPage({ currentUser, onBack }) {
               { id: 'isha', name: 'এশা', icon: '🌙' }
             ].map(w => {
               const count = salatStreaks.waqtStreaks[w.id] || 0;
-              const isDoneToday = todayLog[w.id] && (todayLog[w.id] === 'jamat' || todayLog[w.id] === 'alone' || todayLog[w.id]?.status === 'jamat' || todayLog[w.id]?.status === 'alone');
+              const jamatCount = salatStreaks.jamatStreaks?.[w.id] || 0;
+              const entry = todayLog[w.id];
+              const st = getStatus(entry);
+              const isQaza = entry?.isQazaRecovered === true;
+              const isDone = st === 'jamat' || st === 'alone' || isQaza;
+              const isMissed = st === 'missed' && !isQaza;
+
+              const badge = isQaza
+                ? { text: '⏳ কাযা', color: '#D97706', bg: '#FFFBEB', border: '#FDE68A' }
+                : st === 'jamat'
+                ? { text: '🕌 জামাত', color: '#059669', bg: '#ECFDF5', border: '#A7F3D0' }
+                : st === 'alone'
+                ? { text: '🤲 একাকী', color: '#0284C7', bg: '#F0F9FF', border: '#BAE6FD' }
+                : isMissed
+                ? { text: '❌ মিসড', color: '#DC2626', bg: '#FEF2F2', border: '#FECACA' }
+                : null;
 
               return (
                 <div
                   key={w.id}
                   style={{
-                    background: isDoneToday ? '#ECFDF5' : '#F8FAFC',
-                    border: isDoneToday ? '1px solid #A7F3D0' : '1px solid #E2E8F0',
+                    background: badge ? badge.bg : '#F8FAFC',
+                    border: `1px solid ${badge ? badge.border : '#E2E8F0'}`,
                     borderRadius: 10,
                     padding: '6px 2px',
                     textAlign: 'center'
                   }}
                 >
                   <div style={{ fontSize: 13, marginBottom: 2 }}>{w.icon}</div>
-                  <div style={{ fontSize: 10, color: isDoneToday ? '#065F46' : '#64748B', fontWeight: 700 }}>{w.name}</div>
+                  <div style={{ fontSize: 10, color: isDone ? '#065F46' : isMissed ? '#991B1B' : '#64748B', fontWeight: 700 }}>{w.name}</div>
                   <div style={{ fontSize: 14, fontWeight: 900, color: count > 0 ? '#059669' : '#94A3B8', lineHeight: 1.2 }}>
                     {count}d
                   </div>
-                  {isDoneToday && (
-                    <div style={{ fontSize: 9, color: '#10B981', fontWeight: 800 }}>
-                      {selectedDate === bd.todayKey ? '✔ আজ' : '✔ আদায়'}
+                  {jamatCount > 0 && (
+                    <div style={{ fontSize: 8.5, color: '#047857', fontWeight: 700, lineHeight: 1.1 }}>
+                      🕌 {jamatCount}d
+                    </div>
+                  )}
+                  {badge && (
+                    <div style={{ fontSize: 8.5, color: badge.color, fontWeight: 800, marginTop: 2 }}>
+                      {badge.text}
                     </div>
                   )}
                 </div>
@@ -1261,7 +1306,7 @@ export default function IslamicPage({ currentUser, onBack }) {
               </span>
               <span style={{ fontSize: 10, color: '#64748B' }}>৫ ওয়াক্ত সম্পন্ন = গাঢ় সবুজ</span>
             </div>
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(14, 1fr)', gap: 4 }}>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(36px, 1fr))', gap: 5 }}>
               {(() => {
                 const today = new Date(bd.todayKey + 'T00:00:00');
                 const days = [];
@@ -1273,39 +1318,65 @@ export default function IslamicPage({ currentUser, onBack }) {
                   const dayNum = String(d.getDate()).padStart(2, '0');
                   const dKey = `${y}-${m}-${dayNum}`;
                   const s = salatHistory[dKey] || {};
-                  const prayedCount = ['fajr', 'dhuhr', 'asr', 'maghrib', 'isha'].filter(w => {
+                  const waqts = ['fajr', 'dhuhr', 'asr', 'maghrib', 'isha'];
+                  const prayedCount = waqts.filter(w => {
                     const st = typeof s[w] === 'object' ? s[w]?.status : s[w];
                     return st === 'jamat' || st === 'alone' || s[w]?.isQazaRecovered;
                   }).length;
+                  const missedCount = waqts.filter(w => {
+                    const st = typeof s[w] === 'object' ? s[w]?.status : s[w];
+                    return st === 'missed' && !s[w]?.isQazaRecovered;
+                  }).length;
                   const isFull = prayedCount === 5;
                   const isToday = dKey === bd.todayKey;
-                  days.push({ dKey, dayNum, prayedCount, isFull, isToday });
+                  const isSelected = dKey === selectedDate;
+                  days.push({ dKey, dayNum, prayedCount, missedCount, isFull, isToday, isSelected });
                 }
                 return days.map(d => {
-                  const bg = d.isFull ? '#10B981' : d.prayedCount >= 3 ? '#6EE7B7' : d.prayedCount > 0 ? '#A7F3D0' : '#F1F5F9';
-                  const border = d.isToday ? '2px solid #059669' : '1px solid #E2E8F0';
+                  const bg = d.isFull
+                    ? '#059669'
+                    : d.prayedCount >= 3
+                    ? '#34D399'
+                    : d.prayedCount > 0
+                    ? '#FDE68A'
+                    : d.missedCount > 0
+                    ? '#FECACA'
+                    : '#F1F5F9';
+                  const border = d.isSelected
+                    ? '2px solid #047857'
+                    : d.isToday
+                    ? '1.5px dashed #059669'
+                    : '1px solid #E2E8F0';
                   return (
-                    <div
+                    <button
+                      type="button"
                       key={d.dKey}
                       onClick={() => { setSelectedDate(d.dKey); playTone('click'); }}
-                      title={`${d.dKey}: ${d.prayedCount}/৫ ওয়াক্ত সম্পন্ন`}
+                      title={`${d.dKey}: ${d.prayedCount}/5 ওয়াক্ত সম্পন্ন${d.missedCount > 0 ? ` (${d.missedCount} মিসড)` : ''}`}
                       style={{
-                        height: 24,
-                        borderRadius: 6,
+                        minHeight: 36,
+                        borderRadius: 8,
                         background: bg,
                         border: border,
                         display: 'flex',
+                        flexDirection: 'column',
                         alignItems: 'center',
                         justifyContent: 'center',
                         cursor: 'pointer',
-                        fontSize: 9,
-                        fontWeight: 700,
-                        color: d.isFull ? '#fff' : '#475569',
-                        boxShadow: d.isToday ? '0 0 5px rgba(5,150,105,0.4)' : 'none'
+                        padding: '2px 0',
+                        color: d.isFull ? '#fff' : d.missedCount > 0 && d.prayedCount === 0 ? '#991B1B' : '#334155',
+                        boxShadow: d.isSelected ? '0 2px 8px rgba(5,150,105,0.35)' : 'none',
+                        transform: d.isSelected ? 'scale(1.05)' : 'none',
+                        transition: 'transform 0.15s ease, box-shadow 0.15s ease'
                       }}
                     >
-                      {parseInt(d.dayNum, 10)}
-                    </div>
+                      <span style={{ fontSize: 10, fontWeight: 800, lineHeight: 1.1 }}>
+                        {parseInt(d.dayNum, 10)}{d.isToday ? '•' : ''}
+                      </span>
+                      <span style={{ fontSize: 8, fontWeight: 700, opacity: 0.85, lineHeight: 1.1 }}>
+                        {d.prayedCount}/5
+                      </span>
+                    </button>
                   );
                 });
               })()}
