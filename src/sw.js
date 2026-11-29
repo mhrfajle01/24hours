@@ -1,20 +1,29 @@
-import { precacheAndRoute } from 'workbox-precaching';
+import { precacheAndRoute, matchPrecache } from 'workbox-precaching';
 import { registerRoute } from 'workbox-routing';
 import { CacheFirst, NetworkFirst } from 'workbox-strategies';
 import { ExpirationPlugin } from 'workbox-expiration';
 import { CacheableResponsePlugin } from 'workbox-cacheable-response';
-import { createHandlerBoundToURL } from 'workbox-precaching';
-import { NavigationRoute } from 'workbox-routing';
 
 // Precache all built assets (auto-injected by vite-plugin-pwa)
 precacheAndRoute(self.__WB_MANIFEST);
 
-// SPA navigation fallback — serve cached index.html for all page navigations
-const handler = createHandlerBoundToURL('/index.html');
-const navigationRoute = new NavigationRoute(handler, {
-  denylist: [/^\/firebase-messaging-sw\.js$/],
+// SPA navigation fallback — NetworkFirst (3s timeout) with precached index.html fallback
+const navigationStrategy = new NetworkFirst({
+  cacheName: 'pages-cache',
+  networkTimeoutSeconds: 3,
+  plugins: [new CacheableResponsePlugin({ statuses: [0, 200] })],
 });
-registerRoute(navigationRoute);
+
+registerRoute(
+  ({ request, url }) => request.mode === 'navigate' && !url.pathname.startsWith('/firebase-messaging-sw.js'),
+  async (params) => {
+    try {
+      const response = await navigationStrategy.handle(params);
+      if (response) return response;
+    } catch {}
+    return (await matchPrecache('/index.html')) || Response.error();
+  }
+);
 
 // Cache Google Fonts stylesheets
 registerRoute(
