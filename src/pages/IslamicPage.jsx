@@ -1041,7 +1041,7 @@ export default function IslamicPage({ currentUser, onBack }) {
                 {[
                   { id: 'daily', label: 'সালাত ও ওয়াক্ত', icon: 'bi-clock-fill', badge: `${jamatToday}/৫` },
                   { id: 'amol', label: 'আমল ও মুহাসাবা', icon: 'bi-check2-circle' },
-                  { id: 'qaza', label: 'কাযা ট্র্যাকার', icon: 'bi-arrow-counterclockwise', badge: Object.values(qazaUmri).reduce((a, b) => a + (Number(b) || 0), 0) || null, badgeDanger: true },
+                  { id: 'qaza', label: 'কাযা ট্র্যাকার', icon: 'bi-arrow-counterclockwise', badge: missedLog.filter(m => !m.recovered).length || null, badgeDanger: true },
                   { id: 'tasbih', label: 'ডিজিটাল তাসবিহ', icon: 'bi-fingerprint' },
                   { id: 'dua', label: 'দোয়া ও মুনাজাত', icon: 'bi-journal-bookmark-fill', badge: customDuas.length || null },
                   { id: 'report', label: 'ড্যাশবোর্ড রিপোর্ট', icon: 'bi-bar-chart-fill' }
@@ -1384,6 +1384,87 @@ export default function IslamicPage({ currentUser, onBack }) {
               })()}
             </div>
           </div>
+
+          {/* Lifetime Salat Summary & Visual Breakdown */}
+          {(() => {
+            const waqts = ['fajr', 'dhuhr', 'asr', 'maghrib', 'isha'];
+            let fullDays = 0, totalPrayed = 0, totalJamat = 0, totalAlone = 0, totalMissed = 0, totalKazaAday = 0;
+
+            Object.values(salatHistory || {}).forEach(dayLog => {
+              if (!dayLog || typeof dayLog !== 'object') return;
+              let dayPrayed = 0;
+              waqts.forEach(w => {
+                const entry = dayLog[w];
+                if (!entry) return;
+                const st = typeof entry === 'object' ? entry.status : entry;
+                const isKaza = typeof entry === 'object' && entry.isQazaRecovered === true;
+                if (isKaza) {
+                  totalKazaAday++;
+                  totalPrayed++;
+                  dayPrayed++;
+                } else if (st === 'jamat') {
+                  totalJamat++;
+                  totalPrayed++;
+                  dayPrayed++;
+                } else if (st === 'alone') {
+                  totalAlone++;
+                  totalPrayed++;
+                  dayPrayed++;
+                } else if (st === 'missed') {
+                  totalMissed++;
+                }
+              });
+              if (dayPrayed === 5) fullDays++;
+            });
+
+            const totalLogged = totalPrayed + totalMissed;
+            const jamatPct = totalPrayed > 0 ? Math.round((totalJamat / totalPrayed) * 100) : 0;
+            const pJamat = totalLogged > 0 ? (totalJamat / totalLogged) * 100 : 0;
+            const pAlone = totalLogged > 0 ? (totalAlone / totalLogged) * 100 : 0;
+            const pKaza = totalLogged > 0 ? (totalKazaAday / totalLogged) * 100 : 0;
+            const pMiss = totalLogged > 0 ? (totalMissed / totalLogged) * 100 : 0;
+
+            return (
+              <div style={{ borderTop: '1px solid #F1F5F9', paddingTop: 10, marginTop: 10 }}>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(110px, 1fr))', gap: 6, marginBottom: 8 }}>
+                  <div style={{ background: '#ECFDF5', border: '1px solid #A7F3D0', borderRadius: 10, padding: '7px 8px', textAlign: 'center' }}>
+                    <div style={{ fontSize: 10, fontWeight: 700, color: '#065F46' }}>🏆 ৫/৫ ওয়াক্ত দিন</div>
+                    <div style={{ fontSize: 16, fontWeight: 900, color: '#059669' }}>{fullDays}</div>
+                  </div>
+                  <div style={{ background: '#F0F9FF', border: '1px solid #BAE6FD', borderRadius: 10, padding: '7px 8px', textAlign: 'center' }}>
+                    <div style={{ fontSize: 10, fontWeight: 700, color: '#0369A1' }}>🕌 মোট আদায়</div>
+                    <div style={{ fontSize: 16, fontWeight: 900, color: '#0284C7', lineHeight: 1.1 }}>{totalPrayed}</div>
+                    <div style={{ fontSize: 9, fontWeight: 700, color: '#059669' }}>{jamatPct}% জামাতে</div>
+                  </div>
+                  <div style={{ background: '#FEF2F2', border: '1px solid #FECACA', borderRadius: 10, padding: '7px 8px', textAlign: 'center' }}>
+                    <div style={{ fontSize: 10, fontWeight: 700, color: '#991B1B' }}>❌ মোট মিস</div>
+                    <div style={{ fontSize: 16, fontWeight: 900, color: '#DC2626' }}>{totalMissed}</div>
+                  </div>
+                  <div style={{ background: '#FFFBEB', border: '1px solid #FDE68A', borderRadius: 10, padding: '7px 8px', textAlign: 'center' }}>
+                    <div style={{ fontSize: 10, fontWeight: 700, color: '#B45309' }}>⏳ কাযা আদায়</div>
+                    <div style={{ fontSize: 16, fontWeight: 900, color: '#D97706' }}>{totalKazaAday}</div>
+                  </div>
+                </div>
+
+                {totalLogged > 0 && (
+                  <div>
+                    <div style={{ display: 'flex', height: 7, borderRadius: 6, overflow: 'hidden', background: '#F1F5F9' }}>
+                      {pJamat > 0 && <div style={{ width: `${pJamat}%`, background: '#059669' }} title={`জামাত: ${totalJamat}`} />}
+                      {pAlone > 0 && <div style={{ width: `${pAlone}%`, background: '#0284C7' }} title={`একাকী: ${totalAlone}`} />}
+                      {pKaza > 0 && <div style={{ width: `${pKaza}%`, background: '#D97706' }} title={`কাযা আদায়: ${totalKazaAday}`} />}
+                      {pMiss > 0 && <div style={{ width: `${pMiss}%`, background: '#DC2626' }} title={`মিসড: ${totalMissed}`} />}
+                    </div>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: 6, marginTop: 4, fontSize: 9.5, fontWeight: 700, color: '#64748B' }}>
+                      <span>🟢 জামাত: {totalJamat}</span>
+                      <span>🔵 একাকী: {totalAlone}</span>
+                      <span>🟡 কাযা: {totalKazaAday}</span>
+                      <span>🔴 মিস: {totalMissed}</span>
+                    </div>
+                  </div>
+                )}
+              </div>
+            );
+          })()}
         </div>
 
         {/* Triple Calendar Card: English + Arabic Hijri + Bangla */}
@@ -2059,53 +2140,45 @@ export default function IslamicPage({ currentUser, onBack }) {
 
         {activeTab === 'qaza' && (
           <div style={{ background: '#fff', border: '1px solid #E2E8F0', borderRadius: 16, padding: '16px', marginBottom: 14, boxShadow: '0 2px 10px rgba(0,0,0,0.03)' }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
-              <span style={{ fontWeight: 800, fontSize: 14, color: '#065F46' }}>⏳ কাযা উমরি ট্র্যাকার</span>
-              <span style={{ fontSize: 11, fontWeight: 700, color: '#EF4444' }}>
-                মোট কাযা: {Object.values(qazaUmri).reduce((a, b) => a + (Number(b) || 0), 0)} ওয়াক্ত
-              </span>
-            </div>
-            <p style={{ fontSize: 11.5, color: '#64748B', margin: '0 0 14px', lineHeight: 1.4 }}>
-              অতীতের ছুটে যাওয়া ওয়াক্ত হিসেব রাখুন এবং প্রতিবার কাযা আদায়ের পর <b>-১</b> এ ক্লিক করে কমিয়ে আনুন।
-            </p>
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(140px, 1fr))', gap: 8 }}>
-              {[
-                { key: 'fajr', bn: 'ফজর' },
-                { key: 'dhuhr', bn: 'যোহর' },
-                { key: 'asr', bn: 'আসর' },
-                { key: 'maghrib', bn: 'মাগরিব' },
-                { key: 'isha', bn: 'এশা' },
-                { key: 'witr', bn: 'বিতর' }
-              ].map(q => {
-                const count = qazaUmri[q.key] || 0;
-                return (
-                  <div key={q.key} style={{ padding: '10px', borderRadius: 12, border: '1px solid #E2E8F0', background: '#F8FAFC', textAlign: 'center' }}>
-                    <div style={{ fontSize: 13, fontWeight: 700, color: '#1E293B', marginBottom: 4 }}>{q.bn}</div>
-                    <div style={{ fontSize: 20, fontWeight: 800, color: count > 0 ? '#DC2626' : '#059669', marginBottom: 8 }}>{count}</div>
-                    <div style={{ display: 'flex', justifyContent: 'center', gap: 6 }}>
-                      <button
-                        type="button"
-                        onClick={() => updateQaza(q.key, -1)}
-                        disabled={count <= 0}
-                        style={{ width: 32, height: 28, borderRadius: 6, border: '1px solid #CBD5E1', background: '#fff', color: '#10B981', fontWeight: 800, cursor: count <= 0 ? 'not-allowed' : 'pointer', opacity: count <= 0 ? 0.4 : 1 }}
-                      >
-                        -১
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => updateQaza(q.key, 1)}
-                        style={{ width: 32, height: 28, borderRadius: 6, border: '1px solid #CBD5E1', background: '#fff', color: '#DC2626', fontWeight: 800, cursor: 'pointer' }}
-                      >
-                        +১
-                      </button>
+            {(() => {
+              const pendingList = missedLog.filter(m => !m.recovered);
+              const recoveredCount = missedLog.filter(m => m.recovered).length;
+              return (
+                <>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 6, marginBottom: 10 }}>
+                    <span style={{ fontWeight: 800, fontSize: 14, color: '#065F46' }}>⏳ লাইভ কাযা ট্র্যাকার</span>
+                    <div style={{ display: 'flex', gap: 8, fontSize: 11, fontWeight: 700 }}>
+                      <span style={{ color: '#DC2626', background: '#FEF2F2', padding: '2px 8px', borderRadius: 10, border: '1px solid #FECACA' }}>
+                        বাকি: {pendingList.length} ওয়াক্ত
+                      </span>
+                      <span style={{ color: '#059669', background: '#ECFDF5', padding: '2px 8px', borderRadius: 10, border: '1px solid #A7F3D0' }}>
+                        আদায়: {recoveredCount} ওয়াক্ত
+                      </span>
                     </div>
                   </div>
-                );
-              })}
-            </div>
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(5, 1fr)', gap: 6, marginBottom: 14 }}>
+                    {[
+                      { key: 'fajr', bn: 'ফজর' },
+                      { key: 'dhuhr', bn: 'যোহর' },
+                      { key: 'asr', bn: 'আসর' },
+                      { key: 'maghrib', bn: 'মাগরিব' },
+                      { key: 'isha', bn: 'এশা' }
+                    ].map(q => {
+                      const count = pendingList.filter(m => m.waqt === q.key).length;
+                      return (
+                        <div key={q.key} style={{ padding: '8px 4px', borderRadius: 10, border: `1px solid ${count > 0 ? '#FECACA' : '#E2E8F0'}`, background: count > 0 ? '#FEF2F2' : '#F8FAFC', textAlign: 'center' }}>
+                          <div style={{ fontSize: 11, fontWeight: 700, color: '#475569' }}>{q.bn}</div>
+                          <div style={{ fontSize: 16, fontWeight: 900, color: count > 0 ? '#DC2626' : '#059669' }}>{count}</div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </>
+              );
+            })()}
 
             {/* Dynamic Missed Salat Log & 1-Click Recovery */}
-            <div style={{ marginTop: 18, borderTop: '1px solid #F1F5F9', paddingTop: 14 }}>
+            <div style={{ borderTop: '1px solid #F1F5F9', paddingTop: 14 }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
                 <span style={{ fontWeight: 800, fontSize: 13, color: '#334155' }}>
                   📋 মিস হওয়া ওয়াক্তের কারণ ও কাযা তালিকা ({missedLog.filter(m => !m.recovered).length}টি অনিষ্পন্ন)
@@ -2489,7 +2562,7 @@ export default function IslamicPage({ currentUser, onBack }) {
               {[
                 { id: 'daily', label: 'সালাত ও ওয়াক্ত', icon: 'bi-clock-fill', badge: `${jamatToday}/৫` },
                 { id: 'amol', label: 'আমল ও মুহাসাবা', icon: 'bi-check2-circle' },
-                { id: 'qaza', label: 'কাযা ট্র্যাকার', icon: 'bi-arrow-counterclockwise', badge: Object.values(qazaUmri).reduce((a, b) => a + (Number(b) || 0), 0) || null, badgeDanger: true },
+                { id: 'qaza', label: 'কাযা ট্র্যাকার', icon: 'bi-arrow-counterclockwise', badge: missedLog.filter(m => !m.recovered).length || null, badgeDanger: true },
                 { id: 'tasbih', label: 'ডিজিটাল তাসবিহ', icon: 'bi-fingerprint' },
                 { id: 'dua', label: 'দোয়া ও মুনাজাত', icon: 'bi-journal-bookmark-fill', badge: customDuas.length || null },
                 { id: 'report', label: 'ড্যাশবোর্ড রিপোর্ট', icon: 'bi-bar-chart-fill' }
