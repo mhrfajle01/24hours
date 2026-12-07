@@ -471,6 +471,56 @@ export default function IslamicPage({ currentUser, onBack }) {
     return calculateSalatStreaks(salatHistory, bd.todayKey);
   }, [salatHistory, bd.todayKey]);
 
+  const [showNekiModal, setShowNekiModal] = useState(false);
+
+  // Dynamic Neki Points Calculator (Jamat=27, Alone=10, Qaza=5, Amol=15, 7d-Streak=50)
+  const nekiStats = React.useMemo(() => {
+    const waqts = ['fajr', 'dhuhr', 'asr', 'maghrib', 'isha'];
+    let jamatCount = 0, aloneCount = 0, qazaCount = 0, amolCount = 0;
+    let todayNeki = 0;
+
+    Object.entries(salatHistory || {}).forEach(([dKey, dayLog]) => {
+      if (!dayLog || typeof dayLog !== 'object') return;
+      waqts.forEach(w => {
+        const entry = dayLog[w];
+        if (!entry) return;
+        const st = typeof entry === 'object' ? entry.status : entry;
+        const isKaza = typeof entry === 'object' && entry.isQazaRecovered === true;
+        if (isKaza) {
+          qazaCount++;
+          if (dKey === bd.todayKey) todayNeki += 5;
+        } else if (st === 'jamat') {
+          jamatCount++;
+          if (dKey === bd.todayKey) todayNeki += 27;
+        } else if (st === 'alone') {
+          aloneCount++;
+          if (dKey === bd.todayKey) todayNeki += 10;
+        }
+      });
+    });
+
+    Object.entries(amolHistory || {}).forEach(([dKey, dayAmol]) => {
+      if (!dayAmol || typeof dayAmol !== 'object') return;
+      const done = Object.values(dayAmol).filter(Boolean).length;
+      amolCount += done;
+      if (dKey === bd.todayKey) todayNeki += done * 15;
+    });
+
+    const streakBonus = Math.floor((salatStreaks.grandStreak || 0) / 7) * 50;
+    const total = jamatCount * 27 + aloneCount * 10 + qazaCount * 5 + amolCount * 15 + streakBonus;
+
+    const levels = [
+      { min: 0, max: 500, name: '🌱 মুহসিন (Lvl 1)', next: '⭐ মুস্তাকিম' },
+      { min: 500, max: 2000, name: '⭐ মুস্তাকিম (Lvl 2)', next: '💎 মুহাফিজ' },
+      { min: 2000, max: 5000, name: '💎 মুহাফিজ (Lvl 3)', next: '🏆 তাকবীরে উলা' },
+      { min: 5000, max: 5000, name: '🏆 তাকবীরে উলা (Lvl 4)', next: null }
+    ];
+    const level = levels.find(l => total < l.max) || levels[levels.length - 1];
+    const progress = level.next ? Math.min(100, Math.round(((total - level.min) / (level.max - level.min)) * 100)) : 100;
+
+    return { total, todayNeki, jamatCount, aloneCount, qazaCount, amolCount, streakBonus, level, progress };
+  }, [salatHistory, amolHistory, salatStreaks.grandStreak, bd.todayKey]);
+
   const todayLog = salatHistory[selectedDate] || {};
   const todayAmol = amolHistory[selectedDate] || {};
 
@@ -1186,7 +1236,8 @@ export default function IslamicPage({ currentUser, onBack }) {
                 মেনু
               </button>
             </div>
-        {/* Smart Salat Streak & Consistency Calendar (Light Theme) */}
+        {/* Smart Salat Streak & Consistency Calendar (Full on 'daily', Compact Mini-Strip on other tabs) */}
+        {activeTab === 'daily' ? (
         <div style={{
           background: '#FFFFFF',
           borderRadius: 16,
@@ -1230,9 +1281,28 @@ export default function IslamicPage({ currentUser, onBack }) {
               </div>
             </div>
 
-            <div style={{ textAlign: 'right' }}>
+            <div style={{ textAlign: 'right', display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+              <button
+                type="button"
+                onClick={() => { setShowNekiModal(true); playTone('click'); }}
+                style={{
+                  border: '1px solid #A7F3D0',
+                  background: 'linear-gradient(135deg, #ECFDF5, #D1FAE5)',
+                  color: '#065F46',
+                  borderRadius: 20,
+                  padding: '3px 10px',
+                  fontSize: 11,
+                  fontWeight: 800,
+                  cursor: 'pointer',
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: 4
+                }}
+              >
+                ✨ {nekiStats.total} নেকি
+              </button>
               <span className="badge rounded-pill" style={{ background: '#FEF3C7', color: '#B45309', fontSize: 10.5, border: '1px solid #FDE68A' }}>
-                {salatStreaks.grandStreak >= 40 ? '🏆 তাকবীরে উলা বিজয়ী' : salatStreaks.grandStreak >= 21 ? '💎 মুহাফিজ' : salatStreaks.grandStreak >= 7 ? '⭐ মুস্তাকিম' : '🌱 মুহসিন'}
+                {nekiStats.level.name}
               </span>
             </div>
           </div>
@@ -1466,6 +1536,38 @@ export default function IslamicPage({ currentUser, onBack }) {
             );
           })()}
         </div>
+        ) : (
+        <div style={{
+          background: '#FFFFFF',
+          borderRadius: 12,
+          padding: '8px 12px',
+          marginBottom: 12,
+          border: '1px solid #D1FAE5',
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          flexWrap: 'wrap',
+          gap: 8,
+          fontSize: 12,
+          fontWeight: 700,
+          boxShadow: '0 2px 8px rgba(5,150,105,0.05)'
+        }}>
+          <span style={{ color: '#B45309' }}>🔥 {salatStreaks.grandStreak} দিন স্ট্রিক</span>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+            <button
+              type="button"
+              onClick={() => { setShowNekiModal(true); playTone('click'); }}
+              style={{ border: '1px solid #A7F3D0', background: '#ECFDF5', color: '#065F46', borderRadius: 14, padding: '2px 8px', fontSize: 11, fontWeight: 800, cursor: 'pointer' }}
+            >
+              ✨ {nekiStats.total} নেকি
+            </button>
+            <span style={{ color: '#059669' }}>🕌 আজ: {jamatToday + aloneToday}/৫</span>
+            {missedLog.filter(m => !m.recovered).length > 0 && (
+              <span style={{ color: '#DC2626' }}>⏳ কাযা: {missedLog.filter(m => !m.recovered).length}</span>
+            )}
+          </div>
+        </div>
+        )}
 
         {/* Triple Calendar Card: English + Arabic Hijri + Bangla */}
         <div style={{ background: '#fff', border: '1px solid #D1FAE5', borderRadius: 16, padding: '14px 16px', marginBottom: 14, boxShadow: '0 4px 15px rgba(5,150,105,0.06)' }}>
@@ -1772,6 +1874,49 @@ export default function IslamicPage({ currentUser, onBack }) {
 
         {activeTab === 'daily' && (
           <>
+            {/* Priority Qaza Alert Banner */}
+            {missedLog.filter(m => !m.recovered).length > 0 && (
+              <div style={{
+                background: 'linear-gradient(135deg, #FEF2F2 0%, #FFFBEB 100%)',
+                border: '1.5px solid #FCA5A5',
+                borderRadius: 14,
+                padding: '10px 14px',
+                marginBottom: 12,
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                flexWrap: 'wrap',
+                gap: 8,
+                boxShadow: '0 3px 10px rgba(220,38,38,0.08)'
+              }}>
+                <div style={{ flex: '1 1 200px' }}>
+                  <div style={{ fontSize: 12.5, fontWeight: 800, color: '#991B1B' }}>
+                    ⏳ আপনার {missedLog.filter(m => !m.recovered).length}টি কাযা নামাজ বাকি আছে!
+                  </div>
+                  <div style={{ fontSize: 11, color: '#B45309', fontWeight: 600 }}>
+                    আজকের নামাজের সাথে অন্তত ১টি কাযা আদায় করে ঋণমুক্ত ও স্ট্রিক শক্তিশালী করুন।
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => { setActiveTab('qaza'); playTone('click'); }}
+                  style={{
+                    border: 'none',
+                    background: '#DC2626',
+                    color: '#fff',
+                    borderRadius: 10,
+                    padding: '6px 12px',
+                    fontSize: 11.5,
+                    fontWeight: 800,
+                    cursor: 'pointer',
+                    whiteSpace: 'nowrap',
+                    boxShadow: '0 2px 6px rgba(220,38,38,0.25)'
+                  }}
+                >
+                  এখনই আদায় করুন →
+                </button>
+              </div>
+            )}
             {/* Salat Report Dashboard (Interactive Mini Visualized Card -> Navigates to 'report') */}
             <div
               onClick={() => { setActiveTab('report'); playTone('click'); }}
@@ -2173,6 +2318,27 @@ export default function IslamicPage({ currentUser, onBack }) {
                       );
                     })}
                   </div>
+                  {/* Qaza Debt-Cleared Progress Bar & Motivation */}
+                  {missedLog.length > 0 && (() => {
+                    const totalM = missedLog.length;
+                    const pct = Math.round((recoveredCount / totalM) * 100);
+                    return (
+                      <div style={{ background: '#F8FAFC', border: '1px solid #E2E8F0', borderRadius: 12, padding: '10px 12px', marginBottom: 14 }}>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: 11, fontWeight: 800, marginBottom: 5 }}>
+                          <span style={{ color: '#065F46' }}>🎯 কাযা ঋণমুক্তি অগ্রগতি</span>
+                          <span style={{ color: pct === 100 ? '#059669' : '#D97706' }}>{pct}% সম্পন্ন ({recoveredCount}/{totalM})</span>
+                        </div>
+                        <div style={{ height: 8, borderRadius: 6, background: '#E2E8F0', overflow: 'hidden', marginBottom: 6 }}>
+                          <div style={{ width: `${pct}%`, height: '100%', background: pct === 100 ? '#059669' : 'linear-gradient(90deg, #F59E0B, #10B981)', transition: 'width 0.3s ease' }} />
+                        </div>
+                        <div style={{ fontSize: 10.5, color: '#64748B', fontWeight: 600 }}>
+                          {pendingList.length === 0
+                            ? '🎉 আলহামদুলিল্লাহ! আপনার সব রেকর্ডকৃত কাযা পরিশোধ সম্পন্ন!'
+                            : '💡 হাদিস: "আল্লাহর ঋণ পরিশোধ করা সবচেয়ে অগ্রাধিকারযোগ্য।" — প্রতি ওয়াক্তের সাথে ১টি কাযা আদায় করুন।'}
+                        </div>
+                      </div>
+                    );
+                  })()}
                 </>
               );
             })()}
@@ -3014,6 +3180,56 @@ export default function IslamicPage({ currentUser, onBack }) {
               <button type="submit" style={{ padding: '8px 16px', borderRadius: 8, border: 'none', background: '#059669', color: '#fff', fontWeight: 700, fontSize: 13, cursor: 'pointer' }}>Save</button>
             </div>
           </form>
+        </div>
+      )}
+      {/* Neki Points Breakdown Modal */}
+      {showNekiModal && (
+        <div onClick={() => setShowNekiModal(false)} style={{ position: 'fixed', inset: 0, background: 'rgba(15,23,42,0.55)', zIndex: 1050, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16 }}>
+          <div onClick={e => e.stopPropagation()} style={{ width: '100%', maxWidth: 380, background: '#fff', borderRadius: 20, padding: 20, boxShadow: '0 20px 40px rgba(0,0,0,0.2)' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
+              <h6 style={{ margin: 0, fontWeight: 800, fontSize: 16, color: '#065F46' }}>✨ নেকি (Neki) ড্যাশবোর্ড</h6>
+              <button type="button" onClick={() => setShowNekiModal(false)} style={{ border: 'none', background: '#F1F5F9', borderRadius: 8, width: 28, height: 28, fontWeight: 800, cursor: 'pointer' }}>✕</button>
+            </div>
+
+            <div style={{ background: 'linear-gradient(135deg, #ECFDF5 0%, #D1FAE5 100%)', border: '1px solid #A7F3D0', borderRadius: 14, padding: 14, textAlign: 'center', marginBottom: 12 }}>
+              <div style={{ fontSize: 28, fontWeight: 900, color: '#059669', lineHeight: 1.1 }}>{nekiStats.total}</div>
+              <div style={{ fontSize: 11, fontWeight: 700, color: '#065F46', marginTop: 2 }}>মোট অর্জিত নেকি • আজ: +{nekiStats.todayNeki}</div>
+              <div style={{ fontSize: 12, fontWeight: 800, color: '#B45309', marginTop: 6 }}>{nekiStats.level.name}</div>
+              {nekiStats.level.next && (
+                <div style={{ marginTop: 8 }}>
+                  <div style={{ height: 6, borderRadius: 6, background: '#fff', overflow: 'hidden' }}>
+                    <div style={{ width: `${nekiStats.progress}%`, height: '100%', background: '#059669' }} />
+                  </div>
+                  <div style={{ fontSize: 10, color: '#047857', fontWeight: 700, marginTop: 3 }}>
+                    পরবর্তী ধাপ: {nekiStats.level.next} ({nekiStats.progress}%)
+                  </div>
+                </div>
+              )}
+            </div>
+
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 6, fontSize: 12, fontWeight: 700 }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', padding: '6px 10px', background: '#F8FAFC', borderRadius: 8 }}>
+                <span>🕌 জামাতে সালাত ({nekiStats.jamatCount} × ২৭)</span>
+                <span style={{ color: '#059669' }}>+{nekiStats.jamatCount * 27}</span>
+              </div>
+              <div style={{ display: 'flex', justifyContent: 'space-between', padding: '6px 10px', background: '#F8FAFC', borderRadius: 8 }}>
+                <span>🤲 একাকী সালাত ({nekiStats.aloneCount} × ১০)</span>
+                <span style={{ color: '#0284C7' }}>+{nekiStats.aloneCount * 10}</span>
+              </div>
+              <div style={{ display: 'flex', justifyContent: 'space-between', padding: '6px 10px', background: '#F8FAFC', borderRadius: 8 }}>
+                <span>⏳ কাযা আদায় ({nekiStats.qazaCount} × ৫)</span>
+                <span style={{ color: '#D97706' }}>+{nekiStats.qazaCount * 5}</span>
+              </div>
+              <div style={{ display: 'flex', justifyContent: 'space-between', padding: '6px 10px', background: '#F8FAFC', borderRadius: 8 }}>
+                <span>📿 দৈনিক আমল ({nekiStats.amolCount} × ১৫)</span>
+                <span style={{ color: '#7C3AED' }}>+{nekiStats.amolCount * 15}</span>
+              </div>
+              <div style={{ display: 'flex', justifyContent: 'space-between', padding: '6px 10px', background: '#FFFBEB', borderRadius: 8 }}>
+                <span>🔥 ৭-দিন স্ট্রিক বোনাস</span>
+                <span style={{ color: '#B45309' }}>+{nekiStats.streakBonus}</span>
+              </div>
+            </div>
+          </div>
         </div>
       )}
     </div>
