@@ -277,42 +277,43 @@ const getBDNow = (hijriOffset = 0) => {
 };
 
 export default function IslamicPage({ currentUser, onBack }) {
-  const [hijriOffset, setHijriOffset] = useState(() => Number(localStorage.getItem('islamic_hijri_offset')) || 0);
-  const [bd, setBd] = useState(() => getBDNow(Number(localStorage.getItem('islamic_hijri_offset')) || 0));
-  const [city, setCity] = useState(() => localStorage.getItem('islamic_city') || 'Dhaka');
+  const lsKey = (k, uid = currentUser?.uid) => (uid ? `${k}_${uid}` : `${k}_guest`);
+  const [hijriOffset, setHijriOffset] = useState(() => Number(localStorage.getItem(lsKey('islamic_hijri_offset'))) || 0);
+  const [bd, setBd] = useState(() => getBDNow(Number(localStorage.getItem(lsKey('islamic_hijri_offset'))) || 0));
+  const [city, setCity] = useState(() => localStorage.getItem(lsKey('islamic_city')) || 'Dhaka');
   const [timings, setTimings] = useState(() => {
     try {
-      return JSON.parse(localStorage.getItem(`islamic_timings_${getBDNow().todayKey}_${localStorage.getItem('islamic_city') || 'Dhaka'}`)) || null;
+      return JSON.parse(localStorage.getItem(`islamic_timings_${getBDNow().todayKey}_${localStorage.getItem(lsKey('islamic_city')) || 'Dhaka'}`)) || null;
     } catch { return null; }
   });
   const [jamatTimes, setJamatTimes] = useState(() => {
-    try { return JSON.parse(localStorage.getItem('islamic_jamat_times')) || {}; } catch { return {}; }
+    try { return JSON.parse(localStorage.getItem(lsKey('islamic_jamat_times'))) || {}; } catch { return {}; }
   });
   const [editingJamat, setEditingJamat] = useState(null);
   const [jamatInput, setJamatInput] = useState('');
 
   // Salat Log: { [todayKey]: { fajr: 'jamat' | 'alone' | null, ... } }
   const [salatHistory, setSalatHistory] = useState(() => {
-    try { return JSON.parse(localStorage.getItem('islamic_salat_history')) || {}; } catch { return {}; }
+    try { return JSON.parse(localStorage.getItem(lsKey('islamic_salat_history'))) || {}; } catch { return {}; }
   });
 
   // Daily Amol Tracker: { [todayKey]: { tahajjud, duha, quran, morningAzkar, eveningAzkar, muhasabaTongue, muhasabaEyes, sadaqah } }
   const [amolHistory, setAmolHistory] = useState(() => {
-    try { return JSON.parse(localStorage.getItem('islamic_amol_history')) || {}; } catch { return {}; }
+    try { return JSON.parse(localStorage.getItem(lsKey('islamic_amol_history'))) || {}; } catch { return {}; }
   });
 
   // Missed Log: [ { id, date, waqt, reason, timestamp, recovered: boolean, recoveredAt: timestamp } ]
   const [missedLog, setMissedLog] = useState(() => {
-    try { return JSON.parse(localStorage.getItem('islamic_missed_log')) || []; } catch { return []; }
+    try { return JSON.parse(localStorage.getItem(lsKey('islamic_missed_log'))) || []; } catch { return []; }
   });
 
   // Qaza Umri: { fajr, dhuhr, asr, maghrib, isha, witr }
   const [qazaUmri, setQazaUmri] = useState(() => {
-    try { return JSON.parse(localStorage.getItem('islamic_qaza_umri')) || { fajr: 0, dhuhr: 0, asr: 0, maghrib: 0, isha: 0, witr: 0 }; } catch { return { fajr: 0, dhuhr: 0, asr: 0, maghrib: 0, isha: 0, witr: 0 }; }
+    try { return JSON.parse(localStorage.getItem(lsKey('islamic_qaza_umri'))) || { fajr: 0, dhuhr: 0, asr: 0, maghrib: 0, isha: 0, witr: 0 }; } catch { return { fajr: 0, dhuhr: 0, asr: 0, maghrib: 0, isha: 0, witr: 0 }; }
   });
 
   const [customDuas, setCustomDuas] = useState(() => {
-    try { return JSON.parse(localStorage.getItem('islamic_custom_duas')) || []; } catch { return []; }
+    try { return JSON.parse(localStorage.getItem(lsKey('islamic_custom_duas'))) || []; } catch { return []; }
   });
   const [showAddDua, setShowAddDua] = useState(false);
   const [editingDuaId, setEditingDuaId] = useState(null);
@@ -444,20 +445,32 @@ export default function IslamicPage({ currentUser, onBack }) {
       .catch(() => {});
   }, [city, bd.todayKey]);
 
-  // Sync Jamat times, Salat history & City from Firestore on mount
+  // Sync Jamat times, Salat history & City from localStorage + Firestore when user changes
   useEffect(() => {
-    if (!currentUser?.uid || !navigator.onLine) return;
+    const uid = currentUser?.uid;
+    try {
+      setCity(localStorage.getItem(lsKey('islamic_city', uid)) || 'Dhaka');
+      setHijriOffset(Number(localStorage.getItem(lsKey('islamic_hijri_offset', uid))) || 0);
+      setJamatTimes(JSON.parse(localStorage.getItem(lsKey('islamic_jamat_times', uid))) || {});
+      setSalatHistory(JSON.parse(localStorage.getItem(lsKey('islamic_salat_history', uid))) || {});
+      setAmolHistory(JSON.parse(localStorage.getItem(lsKey('islamic_amol_history', uid))) || {});
+      setQazaUmri(JSON.parse(localStorage.getItem(lsKey('islamic_qaza_umri', uid))) || { fajr: 0, dhuhr: 0, asr: 0, maghrib: 0, isha: 0, witr: 0 });
+      setMissedLog(JSON.parse(localStorage.getItem(lsKey('islamic_missed_log', uid))) || []);
+      setCustomDuas(JSON.parse(localStorage.getItem(lsKey('islamic_custom_duas', uid))) || []);
+      setIstighfarTap(Number(localStorage.getItem(lsKey(`islamic_istighfar_${bd.todayKey}`, uid))) || 0);
+    } catch {}
+    if (!uid || !navigator.onLine) return;
     getDoc(doc(db, 'islamicHub', currentUser.uid)).then(snap => {
       if (!snap.exists()) return;
       const d = snap.data();
-      if (d.city) { setCity(d.city); localStorage.setItem('islamic_city', d.city); }
-      if (typeof d.hijriOffset === 'number') { setHijriOffset(d.hijriOffset); localStorage.setItem('islamic_hijri_offset', String(d.hijriOffset)); }
-      if (d.jamatTimes) { setJamatTimes(d.jamatTimes); localStorage.setItem('islamic_jamat_times', JSON.stringify(d.jamatTimes)); }
-      if (d.salatHistory) { setSalatHistory(d.salatHistory); localStorage.setItem('islamic_salat_history', JSON.stringify(d.salatHistory)); }
-      if (d.amolHistory) { setAmolHistory(d.amolHistory); localStorage.setItem('islamic_amol_history', JSON.stringify(d.amolHistory)); }
-      if (d.qazaUmri) { setQazaUmri(d.qazaUmri); localStorage.setItem('islamic_qaza_umri', JSON.stringify(d.qazaUmri)); }
-      if (d.missedLog) { setMissedLog(d.missedLog); localStorage.setItem('islamic_missed_log', JSON.stringify(d.missedLog)); }
-      if (d.customDuas) { setCustomDuas(d.customDuas); localStorage.setItem('islamic_custom_duas', JSON.stringify(d.customDuas)); }
+      if (d.city) { setCity(d.city); localStorage.setItem(lsKey('islamic_city'), d.city); }
+      if (typeof d.hijriOffset === 'number') { setHijriOffset(d.hijriOffset); localStorage.setItem(lsKey('islamic_hijri_offset'), String(d.hijriOffset)); }
+      if (d.jamatTimes) { setJamatTimes(d.jamatTimes); localStorage.setItem(lsKey('islamic_jamat_times'), JSON.stringify(d.jamatTimes)); }
+      if (d.salatHistory) { setSalatHistory(d.salatHistory); localStorage.setItem(lsKey('islamic_salat_history'), JSON.stringify(d.salatHistory)); }
+      if (d.amolHistory) { setAmolHistory(d.amolHistory); localStorage.setItem(lsKey('islamic_amol_history'), JSON.stringify(d.amolHistory)); }
+      if (d.qazaUmri) { setQazaUmri(d.qazaUmri); localStorage.setItem(lsKey('islamic_qaza_umri'), JSON.stringify(d.qazaUmri)); }
+      if (d.missedLog) { setMissedLog(d.missedLog); localStorage.setItem(lsKey('islamic_missed_log'), JSON.stringify(d.missedLog)); }
+      if (d.customDuas) { setCustomDuas(d.customDuas); localStorage.setItem(lsKey('islamic_custom_duas'), JSON.stringify(d.customDuas)); }
     }).catch(() => {});
   }, [currentUser?.uid]);
 
@@ -473,14 +486,14 @@ export default function IslamicPage({ currentUser, onBack }) {
 
   const [showNekiModal, setShowNekiModal] = useState(false);
   const [istighfarTap, setIstighfarTap] = useState(() => {
-    try { return Number(localStorage.getItem(`islamic_istighfar_${getBDNow().todayKey}`)) || 0; } catch { return 0; }
+    try { return Number(localStorage.getItem(lsKey(`islamic_istighfar_${getBDNow().todayKey}`))) || 0; } catch { return 0; }
   });
 
   const handleIstighfarTap = () => {
     if (navigator.vibrate) navigator.vibrate(15);
     const next = Math.min(7, istighfarTap + 1);
     setIstighfarTap(next);
-    try { localStorage.setItem(`islamic_istighfar_${bd.todayKey}`, String(next)); } catch {}
+    try { localStorage.setItem(lsKey(`islamic_istighfar_${bd.todayKey}`), String(next)); } catch {}
     playTone(next === 7 ? 'complete' : 'click');
   };
 
@@ -568,7 +581,7 @@ export default function IslamicPage({ currentUser, onBack }) {
     const nextHist = { ...amolHistory, [selectedDate]: nextDay };
     setAmolHistory(nextHist);
     playTone(nextVal ? 'success' : 'click');
-    try { localStorage.setItem('islamic_amol_history', JSON.stringify(nextHist)); } catch {}
+    try { localStorage.setItem(lsKey('islamic_amol_history'), JSON.stringify(nextHist)); } catch {}
     syncToCloud({ amolHistory: nextHist });
   };
 
@@ -577,7 +590,7 @@ export default function IslamicPage({ currentUser, onBack }) {
     const next = { ...qazaUmri, [key]: nextVal };
     setQazaUmri(next);
     playTone(delta < 0 ? 'success' : 'click');
-    try { localStorage.setItem('islamic_qaza_umri', JSON.stringify(next)); } catch {}
+    try { localStorage.setItem(lsKey('islamic_qaza_umri'), JSON.stringify(next)); } catch {}
     syncToCloud({ qazaUmri: next });
   };
 
@@ -585,13 +598,13 @@ export default function IslamicPage({ currentUser, onBack }) {
     const nextRecovered = !item.recovered;
     const nextList = missedLog.map(m => m.id === item.id ? { ...m, recovered: nextRecovered, recoveredAt: nextRecovered ? Date.now() : null } : m);
     setMissedLog(nextList);
-    try { localStorage.setItem('islamic_missed_log', JSON.stringify(nextList)); } catch {}
+    try { localStorage.setItem(lsKey('islamic_missed_log'), JSON.stringify(nextList)); } catch {}
 
     const delta = nextRecovered ? -1 : 1;
     const nextVal = Math.max(0, (qazaUmri[item.waqt] || 0) + delta);
     const nextQ = { ...qazaUmri, [item.waqt]: nextVal };
     setQazaUmri(nextQ);
-    try { localStorage.setItem('islamic_qaza_umri', JSON.stringify(nextQ)); } catch {}
+    try { localStorage.setItem(lsKey('islamic_qaza_umri'), JSON.stringify(nextQ)); } catch {}
 
     // Also update salatHistory for that day so charts & logs immediately reflect prayer completed!
     let nextHist = { ...salatHistory };
@@ -604,14 +617,14 @@ export default function IslamicPage({ currentUser, onBack }) {
           [item.waqt]: { status: 'alone', missedReason: '', markedAt: Date.now(), isQazaRecovered: true }
         };
         setSalatHistory(nextHist);
-        try { localStorage.setItem('islamic_salat_history', JSON.stringify(nextHist)); } catch {}
+        try { localStorage.setItem(lsKey('islamic_salat_history'), JSON.stringify(nextHist)); } catch {}
       } else if (!nextRecovered && curEntry?.isQazaRecovered) {
         nextHist[item.date] = {
           ...nextHist[item.date],
           [item.waqt]: { status: 'missed', missedReason: item.reason, markedAt: item.timestamp }
         };
         setSalatHistory(nextHist);
-        try { localStorage.setItem('islamic_salat_history', JSON.stringify(nextHist)); } catch {}
+        try { localStorage.setItem(lsKey('islamic_salat_history'), JSON.stringify(nextHist)); } catch {}
       }
     }
 
@@ -631,7 +644,7 @@ export default function IslamicPage({ currentUser, onBack }) {
     const nextHist = { ...salatHistory, [selectedDate]: nextDay };
     setSalatHistory(nextHist);
     playTone(nextVal ? (nextStatus === 'missed' ? 'click' : 'success') : 'click');
-    try { localStorage.setItem('islamic_salat_history', JSON.stringify(nextHist)); } catch {}
+    try { localStorage.setItem(lsKey('islamic_salat_history'), JSON.stringify(nextHist)); } catch {}
 
     let nextMissedLog = [...missedLog];
     let nextQaza = { ...qazaUmri };
@@ -642,14 +655,14 @@ export default function IslamicPage({ currentUser, onBack }) {
       // 1. Decrement qaza count by 1
       nextQaza[id] = Math.max(0, (nextQaza[id] || 0) - 1);
       setQazaUmri(nextQaza);
-      try { localStorage.setItem('islamic_qaza_umri', JSON.stringify(nextQaza)); } catch {}
+      try { localStorage.setItem(lsKey('islamic_qaza_umri'), JSON.stringify(nextQaza)); } catch {}
 
       // 2. Remove the matching unrecovered missed log for this date and waqt
       const removeIdx = nextMissedLog.findIndex(m => m.date === selectedDate && m.waqt === id && !m.recovered);
       if (removeIdx !== -1) {
         nextMissedLog = nextMissedLog.filter((_, idx) => idx !== removeIdx);
         setMissedLog(nextMissedLog);
-        try { localStorage.setItem('islamic_missed_log', JSON.stringify(nextMissedLog)); } catch {}
+        try { localStorage.setItem(lsKey('islamic_missed_log'), JSON.stringify(nextMissedLog)); } catch {}
       }
     } else if (nextStatus === 'missed') {
       // Normal miss logging
@@ -664,11 +677,11 @@ export default function IslamicPage({ currentUser, onBack }) {
       };
       nextMissedLog = [logEntry, ...nextMissedLog];
       setMissedLog(nextMissedLog);
-      try { localStorage.setItem('islamic_missed_log', JSON.stringify(nextMissedLog)); } catch {}
+      try { localStorage.setItem(lsKey('islamic_missed_log'), JSON.stringify(nextMissedLog)); } catch {}
 
       nextQaza[id] = (nextQaza[id] || 0) + 1;
       setQazaUmri(nextQaza);
-      try { localStorage.setItem('islamic_qaza_umri', JSON.stringify(nextQaza)); } catch {}
+      try { localStorage.setItem(lsKey('islamic_qaza_umri'), JSON.stringify(nextQaza)); } catch {}
     }
 
     const calculatedStreaks = calculateSalatStreaks(nextHist, bd.todayKey);
@@ -686,7 +699,7 @@ export default function IslamicPage({ currentUser, onBack }) {
     });
     if (cleaned.length !== missedLog.length) {
       setMissedLog(cleaned);
-      try { localStorage.setItem('islamic_missed_log', JSON.stringify(cleaned)); } catch {}
+      try { localStorage.setItem(lsKey('islamic_missed_log'), JSON.stringify(cleaned)); } catch {}
       syncToCloud({ missedLog: cleaned });
     }
   }, [salatHistory]);
@@ -780,18 +793,18 @@ export default function IslamicPage({ currentUser, onBack }) {
 
     const nextHist = { ...salatHistory, [selectedDate]: nextDay };
     setSalatHistory(nextHist);
-    try { localStorage.setItem('islamic_salat_history', JSON.stringify(nextHist)); } catch {}
+    try { localStorage.setItem(lsKey('islamic_salat_history'), JSON.stringify(nextHist)); } catch {}
 
     let nextQaza = { ...qazaUmri };
     Object.keys(qazaDelta).forEach(k => {
       nextQaza[k] = (nextQaza[k] || 0) + qazaDelta[k];
     });
     setQazaUmri(nextQaza);
-    try { localStorage.setItem('islamic_qaza_umri', JSON.stringify(nextQaza)); } catch {}
+    try { localStorage.setItem(lsKey('islamic_qaza_umri'), JSON.stringify(nextQaza)); } catch {}
 
     const nextMissedList = [...newMissedLogs, ...missedLog];
     setMissedLog(nextMissedList);
-    try { localStorage.setItem('islamic_missed_log', JSON.stringify(nextMissedList)); } catch {}
+    try { localStorage.setItem(lsKey('islamic_missed_log'), JSON.stringify(nextMissedList)); } catch {}
 
     playTone('complete');
     const calculatedStreaks = calculateSalatStreaks(nextHist, bd.todayKey);
@@ -804,7 +817,7 @@ export default function IslamicPage({ currentUser, onBack }) {
     if (!editingJamat) return;
     const next = { ...jamatTimes, [editingJamat]: jamatInput };
     setJamatTimes(next);
-    try { localStorage.setItem('islamic_jamat_times', JSON.stringify(next)); } catch {}
+    try { localStorage.setItem(lsKey('islamic_jamat_times'), JSON.stringify(next)); } catch {}
     syncToCloud({ jamatTimes: next });
     setEditingJamat(null);
   };
@@ -927,7 +940,7 @@ export default function IslamicPage({ currentUser, onBack }) {
         catLabel: newDua.cat === 'custom' ? (newDua.catLabel?.trim() || 'বিশেষ দোয়া') : undefined
       } : d);
       setCustomDuas(nextList);
-      try { localStorage.setItem('islamic_custom_duas', JSON.stringify(nextList)); } catch {}
+      try { localStorage.setItem(lsKey('islamic_custom_duas'), JSON.stringify(nextList)); } catch {}
       syncToCloud({ customDuas: nextList });
       setEditingDuaId(null);
     } else {
@@ -942,7 +955,7 @@ export default function IslamicPage({ currentUser, onBack }) {
       };
       const nextList = [duaToAdd, ...customDuas];
       setCustomDuas(nextList);
-      try { localStorage.setItem('islamic_custom_duas', JSON.stringify(nextList)); } catch {}
+      try { localStorage.setItem(lsKey('islamic_custom_duas'), JSON.stringify(nextList)); } catch {}
       syncToCloud({ customDuas: nextList });
     }
 
@@ -970,7 +983,7 @@ export default function IslamicPage({ currentUser, onBack }) {
     if (!duaToDelete) return;
     const nextList = customDuas.filter(d => d.id !== duaToDelete.id);
     setCustomDuas(nextList);
-    try { localStorage.setItem('islamic_custom_duas', JSON.stringify(nextList)); } catch {}
+    try { localStorage.setItem(lsKey('islamic_custom_duas'), JSON.stringify(nextList)); } catch {}
     syncToCloud({ customDuas: nextList });
     setDuaToDelete(null);
     setDuaIdx(0);
@@ -1021,7 +1034,7 @@ export default function IslamicPage({ currentUser, onBack }) {
             <h5 style={{ margin: 0, fontWeight: 800, fontSize: 16, color: '#065F46' }}>🕌 Islamic Hub</h5>
             <select
               value={city}
-              onChange={e => { setCity(e.target.value); localStorage.setItem('islamic_city', e.target.value); syncToCloud({ city: e.target.value }); }}
+              onChange={e => { setCity(e.target.value); localStorage.setItem(lsKey('islamic_city'), e.target.value); syncToCloud({ city: e.target.value }); }}
               style={{ border: 'none', background: 'transparent', color: '#059669', fontSize: 11, fontWeight: 700, padding: 0, outline: 'none', cursor: 'pointer' }}
             >
               {BD_CITIES.map(c => <option key={c.name} value={c.name}>📍 {c.name}, BD</option>)}
@@ -1648,7 +1661,7 @@ export default function IslamicPage({ currentUser, onBack }) {
                   type="button"
                   onClick={() => {
                     setHijriOffset(off);
-                    localStorage.setItem('islamic_hijri_offset', String(off));
+                    localStorage.setItem(lsKey('islamic_hijri_offset'), String(off));
                     syncToCloud({ hijriOffset: off });
                   }}
                   style={{
@@ -2917,7 +2930,7 @@ export default function IslamicPage({ currentUser, onBack }) {
               <label style={{ fontSize: 12, fontWeight: 700, color: '#334155', display: 'block', marginBottom: 6 }}>📍 বর্তমান জেলা / শহর</label>
               <select
                 value={city}
-                onChange={e => { setCity(e.target.value); localStorage.setItem('islamic_city', e.target.value); syncToCloud({ city: e.target.value }); }}
+                onChange={e => { setCity(e.target.value); localStorage.setItem(lsKey('islamic_city'), e.target.value); syncToCloud({ city: e.target.value }); }}
                 style={{ width: '100%', padding: '9px 12px', borderRadius: 10, border: '1px solid #CBD5E1', fontSize: 13, fontWeight: 600, background: '#F8FAFC' }}
               >
                 {BD_CITIES.map(c => <option key={c.name} value={c.name}>{c.name}, Bangladesh</option>)}
@@ -2934,7 +2947,7 @@ export default function IslamicPage({ currentUser, onBack }) {
                     type="button"
                     onClick={() => {
                       setHijriOffset(off);
-                      localStorage.setItem('islamic_hijri_offset', String(off));
+                      localStorage.setItem(lsKey('islamic_hijri_offset'), String(off));
                       syncToCloud({ hijriOffset: off });
                     }}
                     style={{
