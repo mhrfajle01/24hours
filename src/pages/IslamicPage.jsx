@@ -4,6 +4,7 @@ import { doc, getDoc, setDoc } from 'firebase/firestore';
 import SalatPendingReviewModal from '../components/SalatPendingReviewModal';
 import IslamicReportCharts from '../components/IslamicReportCharts';
 import { sendLocalNotification, requestNotificationPermission } from '../utils/notifications';
+import VoiceAssistant from '../components/VoiceAssistant';
 
 // Smart Streak Calculator (Grand 5/5 Streak + Individual 5 Waqt Streaks)
 const calculateSalatStreaks = (history, todayKey) => {
@@ -330,6 +331,7 @@ export default function IslamicPage({ currentUser, onBack }) {
     }
   };
   const [activeTab, setActiveTabState] = useState(getInitialTab);
+  const [voiceSpotlight, setVoiceSpotlight] = useState(null);
 
   const setActiveTab = (tabId, pushHistory = true) => {
     setActiveTabState(tabId);
@@ -3375,6 +3377,88 @@ export default function IslamicPage({ currentUser, onBack }) {
           </div>
         </div>
       )}
+      {voiceSpotlight && (
+        <>
+          <style>{`
+            @keyframes voiceSpotlightPulse {
+              0% { outline: 3px solid #10B981; outline-offset: -3px; box-shadow: 0 0 0 0 rgba(16, 185, 129, 0.7); }
+              50% { outline: 3px solid #0EA5E9; outline-offset: -3px; box-shadow: 0 0 24px 6px rgba(14, 165, 233, 0.45); }
+              100% { outline: 3px solid #10B981; outline-offset: -3px; box-shadow: 0 0 0 0 rgba(16, 185, 129, 0); }
+            }
+            .voice-spotlight-active {
+              animation: voiceSpotlightPulse 1.1s ease-in-out 2;
+              border-radius: 16px;
+            }
+          `}</style>
+          <div
+            className="voice-spotlight-active"
+            style={{
+              position: 'fixed',
+              top: '16px',
+              left: '50%',
+              transform: 'translateX(-50%)',
+              zIndex: 1070,
+              background: 'linear-gradient(135deg, #059669, #0EA5E9)',
+              color: '#fff',
+              padding: '8px 16px',
+              borderRadius: '999px',
+              fontSize: '13px',
+              fontWeight: 700,
+              boxShadow: '0 8px 24px rgba(5, 150, 105, 0.35)',
+              pointerEvents: 'none',
+            }}
+          >
+            ✨ {({
+              report: 'ড্যাশবোর্ড ও রিপোর্ট',
+              daily: 'সালাত ও ওয়াক্ত',
+              amol: 'আমল ও মুহাসাবা',
+              qaza: 'কাযা ট্র্যাকার',
+              tasbih: 'ডিজিটাল তাসবিহ',
+              dua: 'দোয়া ও মুনাজাত',
+            })[voiceSpotlight] || 'অ্যাকশন সম্পন্ন হয়েছে'}
+          </div>
+        </>
+      )}
+      <VoiceAssistant
+        mode="islamic"
+        onAction={(actionType, target, spokenText = '') => {
+          if (actionType === 'switch_tab' && target) {
+            setActiveTab(target);
+            setVoiceSpotlight(target);
+            setTimeout(() => setVoiceSpotlight(null), 2600);
+            window.scrollTo({ top: 0, behavior: 'smooth' });
+            const tabNames = {
+              report: 'ড্যাশবোর্ড ও রিপোর্ট',
+              daily: 'সালাত ও ওয়াক্ত',
+              amol: 'আমল ও মুহাসাবা',
+              qaza: 'কাযা ট্র্যাকার',
+              tasbih: 'ডিজিটাল তাসবিহ',
+              dua: 'দোয়া ও মুনাজাত',
+            };
+            return `জি, এখনই ${tabNames[target] || target} দেখাচ্ছি!`;
+          }
+          if (actionType === 'read_neki') {
+            return `আপনার আজকের নেকি স্কোর ${nekiStats.total}। মাশাআল্লাহ, চালিয়ে যান!`;
+          }
+          if (actionType === 'mark_salat' && target) {
+            const isReset = spokenText.includes('reset') || spokenText.includes('রিসেট');
+            const isJamat = spokenText.includes('jamat') || spokenText.includes('জামাত');
+            const modeVal = isReset ? null : isJamat ? 'jamat' : 'alone';
+            setSalatLog((prev) => ({
+              ...prev,
+              [todayKey]: { ...(prev[todayKey] || {}), [target]: modeVal },
+            }));
+            setVoiceSpotlight(target);
+            setTimeout(() => setVoiceSpotlight(null), 2600);
+            const bnNames = { fajr: 'ফজর', dhuhr: 'যোহর', asr: 'আসর', maghrib: 'মাগরিব', isha: 'এশা' };
+            const label = bnNames[target] || target;
+            return isReset
+              ? `আজকের ${label} নামাজ রিসেট করা হয়েছে।`
+              : `মাশাআল্লাহ! আজকের ${label} নামাজ ${isJamat ? 'জামাতে' : 'একা'} মার্ক করা হয়েছে।`;
+          }
+          return null;
+        }}
+      />
     </div>
   );
 }

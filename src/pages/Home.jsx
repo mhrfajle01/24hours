@@ -8,6 +8,7 @@ import TodoAppModal from '../components/TodoAppModal';
 import QuickAccessDashboardWidget from '../components/QuickAccessDashboardWidget';
 import QuickTrackerPage from './QuickTrackerPage';
 import Timeline from '../components/Timeline';
+import VoiceAssistant from '../components/VoiceAssistant';
 import PlanningModal from '../components/PlanningModal';
 import ReportModal from '../components/ReportModal';
 import DeleteModal from '../components/DeleteModal';
@@ -2984,6 +2985,7 @@ export default function Home() {
       )}
 
       <NotificationPrompt currentUser={currentUser} />
+      <VoiceAssistant mode="global" />
     </div>
   );
 }

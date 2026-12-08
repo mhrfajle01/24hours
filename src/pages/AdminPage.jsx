@@ -5,6 +5,7 @@ import { getStreakDays } from '../hooks/useStreaks';
 import CustomFeatureManager from '../components/CustomFeatureManager';
 import AdminStoriesTab from '../components/AdminStoriesTab';
 import AdminAILearningTab from '../components/AdminAILearningTab';
+import AdminVoiceCommands from '../components/AdminVoiceCommands';
 import { sendPushToUser, sendPushToAllUsers, getAllUserFCMTokens } from '../utils/pushNotifications';
 
 const MOOD_MAP = {
@@ -1248,6 +1249,7 @@ export default function AdminPage({
           </div>
         </div>
       )}
+      <AdminVoiceCommands />
     </div>
   );
 }
