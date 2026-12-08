@@ -647,7 +647,17 @@ export default function Home() {
           }
 
           const entry = todayLog[p.id];
-          const isDone = !!(entry && (typeof entry === 'object' ? entry.status : entry));
+          let missedList = data.missedLog || [];
+          if (!missedList.length) {
+            try {
+              const uidSuffix = currentUser?.uid ? `_${currentUser.uid}` : '';
+              missedList = JSON.parse(localStorage.getItem(`islamic_missed_log${uidSuffix}`) || localStorage.getItem('islamic_missed_log') || '[]');
+            } catch {}
+          }
+          const inMissed = Array.isArray(missedList) && missedList.some(
+            (m) => (m.date === todayKey || m.dateKey === todayKey) && (m.waqt === p.id || m.waqtId === p.id || m.id === p.id)
+          );
+          const isDone = !!(entry && (typeof entry === 'object' ? entry.status : entry)) || inMissed;
           if (!isDone && currentMin >= endMin) {
             unloggedPastCount++;
             const notificationKey = `${todayKey}_${p.id}`;
