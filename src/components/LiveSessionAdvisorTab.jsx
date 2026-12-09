@@ -340,7 +340,7 @@ export default function LiveSessionAdvisorTab({ uid, todayKey: propTodayKey, mai
         },
         { merge: true }
       ).catch(() => {});
-    }, 1200);
+    }, 300);
     return () => clearTimeout(t);
   }, [uid, todayKey, completed, tasbihCounts, gunahLog, activityLog, nekiScore, gunahScore, netBalance]);
 
