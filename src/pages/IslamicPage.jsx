@@ -492,6 +492,22 @@ export default function IslamicPage({ currentUser, onBack }) {
       if (d.qazaUmri) { setQazaUmri(d.qazaUmri); localStorage.setItem(lsKey('islamic_qaza_umri'), JSON.stringify(d.qazaUmri)); }
       if (d.missedLog) { setMissedLog(d.missedLog); localStorage.setItem(lsKey('islamic_missed_log'), JSON.stringify(d.missedLog)); }
       if (d.customDuas) { setCustomDuas(d.customDuas); localStorage.setItem(lsKey('islamic_custom_duas'), JSON.stringify(d.customDuas)); }
+      const tKey = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Dhaka' });
+      const lm = d.liveMizan?.[tKey];
+      if (lm) {
+        if (lm.completed) localStorage.setItem(`islamic_live_advisor_${tKey}`, JSON.stringify(lm.completed));
+        if (Array.isArray(lm.gunahLog)) localStorage.setItem(`islamic_gunah_log_${tKey}`, JSON.stringify(lm.gunahLog));
+        let liveNeki = 0;
+        Object.keys(lm.completed || {}).forEach(k => {
+          if (!lm.completed[k]) return;
+          if (k.startsWith('da')) liveNeki += 5;
+          else if (['f1', 'd1', 'd3', 'a1', 'm2', 'e2'].includes(k)) liveNeki += 8;
+          else if (['t1', 'i1', 'm3', 'e3'].includes(k)) liveNeki += 6;
+          else if (!['f2', 'd2', 'a2', 'm1', 'e1'].includes(k)) liveNeki += 5;
+        });
+        const liveGunah = Array.isArray(lm.gunahLog) ? lm.gunahLog.reduce((s, g) => s + (g.recovered ? 0 : (g.weight || 0)), 0) : 0;
+        setLiveMizanBonus({ liveNeki, liveGunah });
+      }
     }).catch(() => {});
   }, [currentUser?.uid]);
 
@@ -506,6 +522,26 @@ export default function IslamicPage({ currentUser, onBack }) {
   }, [salatHistory, bd.todayKey]);
 
   const [showNekiModal, setShowNekiModal] = useState(false);
+  const [liveMizanBonus, setLiveMizanBonus] = useState(() => {
+    try {
+      const tKey = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Dhaka' });
+      const comp = JSON.parse(localStorage.getItem(`islamic_live_advisor_${tKey}`) || '{}');
+      const gLog = JSON.parse(localStorage.getItem(`islamic_gunah_log_${tKey}`) || '[]');
+      const liveGunah = Array.isArray(gLog) ? gLog.reduce((s, g) => s + (g.recovered ? 0 : (g.weight || 0)), 0) : 0;
+      const wMap = { t: 6, f: 5, i: 5, d: 5, a: 5, m: 5, e: 5 }; // fallback weights
+      let liveNeki = 0;
+      Object.keys(comp).forEach(k => {
+        if (!comp[k]) return;
+        if (k.startsWith('da')) liveNeki += 5;
+        else if (['f1', 'd1', 'd3', 'a1', 'm2', 'e2'].includes(k)) liveNeki += 8;
+        else if (['t1', 'i1', 'm3', 'e3'].includes(k)) liveNeki += 6;
+        else if (!['f2', 'd2', 'a2', 'm1', 'e1'].includes(k)) liveNeki += 5;
+      });
+      return { liveNeki, liveGunah };
+    } catch {
+      return { liveNeki: 0, liveGunah: 0 };
+    }
+  });
   const [istighfarTap, setIstighfarTap] = useState(() => {
     try { return Number(localStorage.getItem(lsKey(`islamic_istighfar_${getBDNow().todayKey}`))) || 0; } catch { return 0; }
   });
@@ -560,11 +596,12 @@ export default function IslamicPage({ currentUser, onBack }) {
     });
 
     const istighfarBonus = istighfarTap >= 7 ? 10 : 0;
-    todayNeki += istighfarBonus;
+    todayNeki += istighfarBonus + (liveMizanBonus?.liveNeki || 0);
+    todayGunah += (liveMizanBonus?.liveGunah || 0);
 
     const streakBonus = Math.floor((salatStreaks.grandStreak || 0) / 7) * 50;
-    const total = jamatCount * 27 + aloneCount * 10 + qazaCount * 5 + amolCount * 15 + streakBonus + istighfarBonus;
-    const totalGunah = missedCount * 27 + overdueCount * 5;
+    const total = jamatCount * 27 + aloneCount * 10 + qazaCount * 5 + amolCount * 15 + streakBonus + istighfarBonus + (liveMizanBonus?.liveNeki || 0);
+    const totalGunah = missedCount * 27 + overdueCount * 5 + (liveMizanBonus?.liveGunah || 0);
 
     const todayNet = todayNeki - todayGunah;
     const netStatus = todayNet > 0 && todayGunah === 0
@@ -591,7 +628,7 @@ export default function IslamicPage({ currentUser, onBack }) {
       nekiPct, gunahPct, jamatCount, aloneCount, qazaCount, amolCount,
       missedCount, overdueCount, streakBonus, istighfarBonus, level, progress
     };
-  }, [salatHistory, amolHistory, salatStreaks.grandStreak, bd.todayKey, istighfarTap]);
+  }, [salatHistory, amolHistory, salatStreaks.grandStreak, bd.todayKey, istighfarTap, liveMizanBonus]);
 
   const todayLog = salatHistory[selectedDate] || {};
   const todayAmol = amolHistory[selectedDate] || {};
@@ -1165,11 +1202,10 @@ export default function IslamicPage({ currentUser, onBack }) {
               <div className="d-flex flex-column gap-1">
                 {[
                   { id: 'daily', label: 'সালাত ও ওয়াক্ত', icon: 'bi-clock-fill', badge: `${jamatToday}/৫` },
-                  { id: 'amol', label: 'আমল ও মুহাসাবা', icon: 'bi-check2-circle' },
                   { id: 'qaza', label: 'কাযা ট্র্যাকার', icon: 'bi-arrow-counterclockwise', badge: missedLog.filter(m => !m.recovered).length || null, badgeDanger: true },
                   { id: 'tasbih', label: 'ডিজিটাল তাসবিহ', icon: 'bi-fingerprint' },
                   { id: 'dua', label: 'দোয়া ও মুনাজাত', icon: 'bi-journal-bookmark-fill', badge: customDuas.length || null },
-                  { id: 'advisor', label: 'লাইভ আমল ও নসিহত', icon: 'bi-stars' },
+                  { id: 'advisor', label: 'লাইভ আমল ও মিজান', icon: 'bi-stars' },
                   { id: 'report', label: 'ড্যাশবোর্ড রিপোর্ট', icon: 'bi-bar-chart-fill' }
                 ].map(t => {
                   const isActive = activeTab === t.id;
@@ -1295,11 +1331,10 @@ export default function IslamicPage({ currentUser, onBack }) {
                 </span>
                 <span className="fw-bold text-dark" style={{ fontSize: 13 }}>
                   {activeTab === 'daily' && 'সালাত ও ওয়াক্ত'}
-                  {activeTab === 'amol' && 'আমল ও মুহাসাবা'}
                   {activeTab === 'qaza' && 'কাযা ট্র্যাকার'}
                   {activeTab === 'tasbih' && 'ডিজিটাল তাসবিহ'}
                   {activeTab === 'dua' && 'দোয়া ও মুনাজাত'}
-                  {activeTab === 'advisor' && 'লাইভ আমল ও নসিহত'}
+                  {activeTab === 'advisor' && 'লাইভ আমল ও মিজান'}
                   {activeTab === 'report' && 'ড্যাশবোর্ড রিপোর্ট'}
                 </span>
               </div>
@@ -1944,11 +1979,10 @@ export default function IslamicPage({ currentUser, onBack }) {
         <div className="d-none">
           {[
             { id: 'daily', label: '🕌 সালাত ও ওয়াক্ত', icon: 'bi-clock' },
-            { id: 'amol', label: '📿 আমল ও মুহাসাবা', icon: 'bi-check2-circle' },
             { id: 'qaza', label: '⏳ কাযা ট্র্যাকার', icon: 'bi-arrow-counterclockwise' },
             { id: 'tasbih', label: '🤲 তাসবিহ', icon: 'bi-fingerprint' },
             { id: 'dua', label: '🤲 দোয়া', icon: 'bi-journal-bookmark' },
-            { id: 'advisor', label: '✨ লাইভ আমল ও নসিহত', icon: 'bi-stars' },
+            { id: 'advisor', label: '✨ লাইভ আমল ও মিজান', icon: 'bi-stars' },
             { id: 'report', label: '📊 ড্যাশবোর্ড রিপোর্ট', icon: 'bi-graph-up' }
           ].map(t => (
             <button
@@ -2529,7 +2563,7 @@ export default function IslamicPage({ currentUser, onBack }) {
           </div>
         )}
 
-        {activeTab === 'advisor' && <LiveSessionAdvisorTab />}
+        {activeTab === 'advisor' && <LiveSessionAdvisorTab uid={currentUser?.uid} todayKey={bd.todayKey} mainTodayNeki={nekiStats.todayNeki} mainTodayGunah={nekiStats.todayGunah} salatHistory={salatHistory} onMizanChange={setLiveMizanBonus} />}
 
         {activeTab === 'report' && (
           <div style={{ background: '#fff', border: '1px solid #E2E8F0', borderRadius: 16, padding: '16px', marginBottom: 14, boxShadow: '0 2px 10px rgba(0,0,0,0.03)' }}>
@@ -2835,11 +2869,10 @@ export default function IslamicPage({ currentUser, onBack }) {
               {/* Nav Tabs */}
               {[
                 { id: 'daily', label: 'সালাত ও ওয়াক্ত', icon: 'bi-clock-fill', badge: `${jamatToday}/৫` },
-                { id: 'amol', label: 'আমল ও মুহাসাবা', icon: 'bi-check2-circle' },
                 { id: 'qaza', label: 'কাযা ট্র্যাকার', icon: 'bi-arrow-counterclockwise', badge: missedLog.filter(m => !m.recovered).length || null, badgeDanger: true },
                 { id: 'tasbih', label: 'ডিজিটাল তাসবিহ', icon: 'bi-fingerprint' },
                 { id: 'dua', label: 'দোয়া ও মুনাজাত', icon: 'bi-journal-bookmark-fill', badge: customDuas.length || null },
-                { id: 'advisor', label: 'লাইভ আমল ও নসিহত', icon: 'bi-stars' },
+                { id: 'advisor', label: 'লাইভ আমল ও মিজান', icon: 'bi-stars' },
                 { id: 'report', label: 'ড্যাশবোর্ড রিপোর্ট', icon: 'bi-bar-chart-fill' }
               ].map(t => {
                 const isActive = activeTab === t.id;

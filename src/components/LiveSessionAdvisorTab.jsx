@@ -1,5 +1,30 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
+import { db } from '../firebase/firebase';
+import { doc, getDoc, setDoc } from 'firebase/firestore';
+
+const TYPE_NEKI = {
+  'ফরজ': 0, // Counted once via salatHistory to prevent double counting
+  'সুন্নত': 8,
+  'নফল': 6,
+  'যিকির': 5,
+  'আমল': 5,
+  'দোয়া': 5
+};
+
+const GUNAH_ITEMS = [
+  { id: 'g1', label: 'অহেতুক সময় নষ্ট / স্ক্রলিং', weight: 5 },
+  { id: 'g2', label: 'রাগ, গীবত বা মিথ্যা', weight: 10 },
+  { id: 'g3', label: 'ওয়াক্ত মিস / কাজা', weight: 27 }
+];
+
+const DAILY_AMOL_ITEMS = [
+  { id: 'da1', label: 'কুরআন তিলাওয়াত (অন্তত ১ পৃষ্ঠা)', neko: 5, icon: '📖' },
+  { id: 'da2', label: 'সাদাকা বা দান (অল্প হলেও)', neko: 5, icon: '🤲' },
+  { id: 'da3', label: 'পিতা-মাতা / পরিবারের খেদমত ও সালাম', neko: 5, icon: '❤️' },
+  { id: 'da4', label: 'সকাল-সন্ধ্যার মাসনুন যিকির', neko: 5, icon: '📿' },
+  { id: 'da5', label: 'মিসওয়াক ও ওযু অবস্থায় থাকা', neko: 5, icon: '💧' }
+];
 
 const SESSIONS = [
   {
@@ -174,7 +199,7 @@ const getSessionProgress = (date, session) => {
   return Math.round((elapsed / total) * 100);
 };
 
-export default function LiveSessionAdvisorTab() {
+export default function LiveSessionAdvisorTab({ uid, todayKey: propTodayKey, mainTodayNeki = 0, mainTodayGunah = 0, salatHistory = {}, onMizanChange }) {
   const [now, setNow] = useState(() => new Date());
   const liveIndex = useMemo(() => getCurrentSessionIndex(now), [now]);
   const [selectedIndex, setSelectedIndex] = useState(null);
@@ -182,7 +207,7 @@ export default function LiveSessionAdvisorTab() {
   const session = SESSIONS[activeIndex];
   const isLive = activeIndex === liveIndex;
 
-  const todayKey = now.toISOString().slice(0, 10);
+  const todayKey = propTodayKey || now.toISOString().slice(0, 10);
   const storageKey = `islamic_live_advisor_${todayKey}`;
 
   const [completed, setCompleted] = useState(() => {
@@ -195,6 +220,25 @@ export default function LiveSessionAdvisorTab() {
   const [tasbihCounts, setTasbihCounts] = useState({});
   const [expandedTask, setExpandedTask] = useState(null);
   const [activeHelper, setActiveHelper] = useState(null);
+  const [viewMode, setViewMode] = useState('live'); // 'live' | 'mizan'
+  const [mizanHistory, setMizanHistory] = useState({});
+  const [expandedHistoryDay, setExpandedHistoryDay] = useState(todayKey);
+  const activityKey = `islamic_activity_log_${todayKey}`;
+  const [activityLog, setActivityLog] = useState(() => {
+    try {
+      return JSON.parse(localStorage.getItem(activityKey) || '[]');
+    } catch {
+      return [];
+    }
+  });
+  const gunahKey = `islamic_gunah_log_${todayKey}`;
+  const [gunahLog, setGunahLog] = useState(() => {
+    try {
+      return JSON.parse(localStorage.getItem(gunahKey) || '[]');
+    } catch {
+      return [];
+    }
+  });
 
   useEffect(() => {
     const timer = setInterval(() => setNow(new Date()), 1000);
@@ -207,8 +251,120 @@ export default function LiveSessionAdvisorTab() {
     } catch {}
   }, [completed, storageKey]);
 
-  const toggleTask = (taskId) => {
-    setCompleted(prev => ({ ...prev, [taskId]: !prev[taskId] }));
+  useEffect(() => {
+    try {
+      localStorage.setItem(gunahKey, JSON.stringify(gunahLog));
+    } catch {}
+  }, [gunahLog, gunahKey]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(activityKey, JSON.stringify(activityLog));
+    } catch {}
+  }, [activityLog, activityKey]);
+
+  const logActivity = (title, type, points, note) => {
+    const time = new Date().toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' });
+    setActivityLog(prev => [{ uid: Date.now() + Math.random(), time, date: todayKey, title, type, points, note }, ...prev].slice(0, 50));
+  };
+
+  const hydratedRef = useRef(false);
+
+  // Hydrate from Firestore on mount / uid change
+  useEffect(() => {
+    if (!uid) return;
+    let active = true;
+    (async () => {
+      try {
+        const snap = await getDoc(doc(db, 'islamicHub', uid));
+        if (active && snap.exists()) {
+          const allMizan = snap.data()?.liveMizan || {};
+          setMizanHistory(allMizan);
+          const data = allMizan[todayKey];
+          if (data) {
+            if (data.completed) setCompleted(prev => ({ ...data.completed, ...prev }));
+            if (data.tasbihCounts) setTasbihCounts(prev => ({ ...data.tasbihCounts, ...prev }));
+            if (Array.isArray(data.gunahLog) && data.gunahLog.length) {
+              setGunahLog(prev => (prev.length ? prev : data.gunahLog));
+            }
+            if (Array.isArray(data.activityLog) && data.activityLog.length) {
+              setActivityLog(prev => (prev.length ? prev : data.activityLog));
+            }
+          }
+        }
+      } catch {}
+      if (active) hydratedRef.current = true;
+    })();
+    return () => { active = false; };
+  }, [uid, todayKey]);
+
+  const { liveBonus, liveGunah, nekiScore, gunahScore, netBalance } = useMemo(() => {
+    let bonus = 0;
+    SESSIONS.forEach(s => {
+      s.tasks.forEach(t => {
+        if (completed[t.id]) bonus += TYPE_NEKI[t.type] || 15;
+      });
+    });
+    DAILY_AMOL_ITEMS.forEach(d => {
+      if (completed[d.id]) bonus += d.neko;
+    });
+    const gBonus = gunahLog.reduce((sum, g) => sum + (g.recovered ? 0 : g.weight), 0);
+    const neki = mainTodayNeki;
+    const gunah = mainTodayGunah;
+    return { liveBonus: bonus, liveGunah: gBonus, nekiScore: neki, gunahScore: gunah, netBalance: neki - gunah };
+  }, [completed, gunahLog, mainTodayNeki, mainTodayGunah]);
+
+  useEffect(() => {
+    onMizanChange?.({ liveNeki: liveBonus, liveGunah });
+  }, [liveBonus, liveGunah, onMizanChange]);
+
+  // Debounced sync to Firestore
+  useEffect(() => {
+    if (!uid || !hydratedRef.current) return;
+    const t = setTimeout(() => {
+      setDoc(
+        doc(db, 'islamicHub', uid),
+        {
+          liveMizan: {
+            [todayKey]: {
+              completed,
+              tasbihCounts,
+              gunahLog,
+              activityLog,
+              nekiScore,
+              gunahScore,
+              netBalance,
+              updatedAt: Date.now()
+            }
+          }
+        },
+        { merge: true }
+      ).catch(() => {});
+    }, 1200);
+    return () => clearTimeout(t);
+  }, [uid, todayKey, completed, tasbihCounts, gunahLog, activityLog, nekiScore, gunahScore, netBalance]);
+
+  const addGunah = (item) => {
+    setGunahLog(prev => [{ uid: Date.now(), ...item, recovered: false }, ...prev]);
+    logActivity(item.label, 'gunah', -item.weight, 'গুনাহ মুহাসাবা লগ');
+  };
+
+  const recoverGunah = (uid) => {
+    const target = gunahLog.find(g => g.uid === uid);
+    setGunahLog(prev => prev.map(g => (g.uid === uid ? { ...g, recovered: true } : g)));
+    if (target) {
+      logActivity(`তাওবাহ: ${target.label}`, 'tawbah', target.weight, 'ইস্তিগফার ও তাওবাহ রিকভারি');
+    }
+  };
+
+  const toggleTask = (taskId, meta) => {
+    setCompleted(prev => {
+      const nextVal = !prev[taskId];
+      if (nextVal && meta) {
+        logActivity(meta.title, 'neki', meta.points, meta.note);
+      }
+      return { ...prev, [taskId]: nextVal };
+    });
   };
 
   const handleTasbihTap = (e, task) => {
@@ -221,9 +377,20 @@ export default function LiveSessionAdvisorTab() {
     }
   };
 
-  const completedCount = session.tasks.filter(t => completed[t.id]).length;
+  const todaySalat = salatHistory?.[todayKey] || {};
+  const currentSalatVal = todaySalat[session.id];
+  const currentSalatStatus = currentSalatVal
+    ? (typeof currentSalatVal === 'object' ? currentSalatVal.status : currentSalatVal)
+    : null;
+
+  const completedCount = session.tasks.filter(t => {
+    if (t.type === 'ফরজ' && (currentSalatStatus === 'jamat' || currentSalatStatus === 'alone')) return true;
+    return completed[t.id];
+  }).length;
   const taskProgress = Math.round((completedCount / session.tasks.length) * 100);
   const timeProgress = isLive ? getSessionProgress(now, session) : 0;
+
+  const noorPercent = Math.max(0, Math.min(100, Math.round(((netBalance + 50) / 250) * 100)));
 
   return (
     <motion.div
@@ -232,7 +399,48 @@ export default function LiveSessionAdvisorTab() {
       transition={{ duration: 0.4, ease: 'easeOut' }}
       style={{ display: 'flex', flexDirection: 'column', gap: 16, paddingBottom: 24 }}
     >
-      {/* 1. Session Switcher Pills */}
+      {/* 0. 2-Mode Dynamic Switch */}
+      <div
+        style={{
+          display: 'grid',
+          gridTemplateColumns: '1fr 1fr',
+          gap: 6,
+          padding: 4,
+          background: '#F1F5F9',
+          borderRadius: 14
+        }}
+      >
+        {[
+          { id: 'live', label: '🕒 এখনকার ওয়াক্ত' },
+          { id: 'mizan', label: `📊 সারাদিনের মিজান (${noorPercent}%)` }
+        ].map(m => {
+          const active = viewMode === m.id;
+          return (
+            <button
+              key={m.id}
+              type="button"
+              onClick={() => setViewMode(m.id)}
+              style={{
+                padding: '9px 10px',
+                borderRadius: 10,
+                border: 'none',
+                background: active ? '#0F172A' : 'transparent',
+                color: active ? '#FFFFFF' : '#475569',
+                fontSize: 12.5,
+                fontWeight: 800,
+                cursor: 'pointer',
+                transition: 'all 0.2s'
+              }}
+            >
+              {m.label}
+            </button>
+          );
+        })}
+      </div>
+
+      {viewMode === 'live' && (
+        <>
+          {/* 1. Session Switcher Pills */}
       <div style={{ display: 'flex', gap: 8, overflowX: 'auto', paddingBottom: 4 }}>
         {SESSIONS.map((s, idx) => {
           const active = idx === activeIndex;
@@ -371,6 +579,51 @@ export default function LiveSessionAdvisorTab() {
           </div>
         </motion.div>
       </AnimatePresence>
+        </>
+      )}
+
+      {viewMode === 'mizan' && (
+        <>
+          {/* Noor Meter + Mizan (Neki vs Gunah) Balance Bar */}
+      <motion.div
+        layout
+        style={{
+          background: '#FFFFFF',
+          border: '1px solid #E2E8F0',
+          borderRadius: 18,
+          padding: '14px 16px',
+          boxShadow: '0 4px 12px rgba(15, 23, 42, 0.04)'
+        }}
+      >
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
+          <span style={{ fontWeight: 800, fontSize: 13.5, color: '#0F172A' }}>⚖️ আজকের মিজান (নেকী বনাম গুনাহ)</span>
+          <span
+            style={{
+              fontWeight: 800,
+              fontSize: 12,
+              padding: '3px 10px',
+              borderRadius: 999,
+              background: netBalance >= 0 ? '#ECFDF5' : '#FEF2F2',
+              color: netBalance >= 0 ? '#059669' : '#DC2626'
+            }}
+          >
+            {netBalance >= 0 ? `+${netBalance} নেকী এগিয়ে` : `${netBalance} সতর্কতা`}
+          </span>
+        </div>
+        <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12, marginBottom: 6, fontWeight: 700 }}>
+          <span style={{ color: '#059669' }}>✨ নেকী: +{nekiScore}</span>
+          <span style={{ color: '#DC2626' }}>⚠️ গুনাহ: -{gunahScore}</span>
+        </div>
+        <div style={{ height: 8, borderRadius: 99, background: '#FEE2E2', overflow: 'hidden' }}>
+          <motion.div
+            animate={{
+              width: `${nekiScore + gunahScore === 0 ? 50 : Math.round((nekiScore / (nekiScore + gunahScore)) * 100)}%`
+            }}
+            transition={{ type: 'spring', stiffness: 180, damping: 20 }}
+            style={{ height: '100%', background: '#10B981', borderRadius: 99 }}
+          />
+        </div>
+      </motion.div>
 
       {/* 3. Smart Nasiyah & Real Helper Advisor */}
       <motion.div
@@ -378,18 +631,30 @@ export default function LiveSessionAdvisorTab() {
         initial={{ opacity: 0, y: 10 }}
         animate={{ opacity: 1, y: 0 }}
         style={{
-          background: '#FFFBEB',
-          border: '1px solid #FDE68A',
+          background: gunahScore > nekiScore ? '#FEF2F2' : '#FFFBEB',
+          border: gunahScore > nekiScore ? '1px solid #FECACA' : '1px solid #FDE68A',
           borderRadius: 18,
           padding: 16
         }}
       >
         <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 8 }}>
-          <span style={{ fontSize: 18 }}>💡</span>
-          <span style={{ fontWeight: 800, fontSize: 14, color: '#92400E' }}>এই মুহূর্তের নসিহত ও হেল্পার</span>
+          <span style={{ fontSize: 18 }}>{currentSalatStatus === 'miss' || gunahScore > nekiScore ? '🤲' : '💡'}</span>
+          <span style={{ fontWeight: 800, fontSize: 14, color: currentSalatStatus === 'miss' || gunahScore > nekiScore ? '#991B1B' : '#92400E' }}>
+            {currentSalatStatus === 'miss'
+              ? 'কাজা রিকভারি মোড'
+              : gunahScore > nekiScore
+                ? 'তাওবাহ ও রিকভারি মোড'
+                : 'এই মুহূর্তের নসিহত ও হেল্পার'}
+          </span>
         </div>
-        <p style={{ margin: '0 0 12px 0', fontSize: 13, lineHeight: 1.55, color: '#78350F' }}>
-          {session.nasiyah}
+        <p style={{ margin: '0 0 12px 0', fontSize: 13, lineHeight: 1.55, color: currentSalatStatus === 'miss' || gunahScore > nekiScore ? '#7F1D1D' : '#78350F' }}>
+          {currentSalatStatus === 'miss'
+            ? `${session.name}-এর ফরজ মিস হয়েছে—হতাশ না হয়ে এখনই ওযু করে কাজা আদায় করুন এবং ১০০ বার আস্তাগফিরুল্লাহ পড়ুন।`
+            : currentSalatStatus === 'jamat' || currentSalatStatus === 'alone'
+              ? `মাশাআল্লাহ! ${session.name}-এর ফরজ আদায় হয়েছে। এখন সুন্নত, নফল ও সালাত-পরবর্তী যিকিরগুলো সম্পন্ন করুন।`
+              : gunahScore > nekiScore
+                ? 'আজ গুনাহের পাল্লা ভারী হয়েছে। হতাশ হবেন না—এখনই ওযু করে ২ রাকাত তাওবার নামাজ ও ১০০ বার আস্তাগফিরুল্লাহ পড়ে নিচের বাটনে রিকভার করুন।'
+                : session.nasiyah}
         </p>
 
         {/* Quick Helper Chips */}
@@ -454,7 +719,9 @@ export default function LiveSessionAdvisorTab() {
         </div>
 
         {session.tasks.map((task, idx) => {
-          const isDone = !!completed[task.id];
+          const isFarzSynced = task.type === 'ফরজ' && (currentSalatStatus === 'jamat' || currentSalatStatus === 'alone');
+          const isFarzMissed = task.type === 'ফরজ' && currentSalatStatus === 'miss';
+          const isDone = isFarzSynced || !!completed[task.id];
           const isExpanded = expandedTask === task.id;
           const count = tasbihCounts[task.id] || 0;
 
@@ -466,10 +733,10 @@ export default function LiveSessionAdvisorTab() {
               animate={{ opacity: 1, x: 0 }}
               transition={{ delay: idx * 0.05, type: 'spring', stiffness: 260, damping: 22 }}
               whileHover={{ scale: 1.01 }}
-              onClick={() => toggleTask(task.id)}
+              onClick={() => !isFarzSynced && toggleTask(task.id, { title: task.title, points: TYPE_NEKI[task.type] || 5, note: `${session.name} (${task.type})` })}
               style={{
-                background: isDone ? '#ECFDF5' : '#FFFFFF',
-                border: isDone ? '1.5px solid #10B981' : '1px solid #E2E8F0',
+                background: isFarzMissed ? '#FEF2F2' : isDone ? '#ECFDF5' : '#FFFFFF',
+                border: isFarzMissed ? '1.5px solid #EF4444' : isDone ? '1.5px solid #10B981' : '1px solid #E2E8F0',
                 borderRadius: 16,
                 padding: '14px 16px',
                 cursor: 'pointer',
@@ -511,6 +778,16 @@ export default function LiveSessionAdvisorTab() {
                     >
                       {task.type}
                     </span>
+                    {isFarzSynced && (
+                      <span style={{ fontSize: 10, fontWeight: 700, padding: '2px 7px', borderRadius: 6, background: '#D1FAE5', color: '#065F46' }}>
+                        {currentSalatStatus === 'jamat' ? '🕌 জামাতে আদায়কৃত' : '👤 একাকী আদায়কৃত'}
+                      </span>
+                    )}
+                    {isFarzMissed && (
+                      <span style={{ fontSize: 10, fontWeight: 700, padding: '2px 7px', borderRadius: 6, background: '#FEE2E2', color: '#B91C1C' }}>
+                        ⚠️ কাজা বাকি
+                      </span>
+                    )}
                   </div>
                   <div
                     style={{
@@ -583,6 +860,221 @@ export default function LiveSessionAdvisorTab() {
           );
         })}
       </div>
+
+      {/* 4.5 Daily General Amol (Combined from Amol Tracker) */}
+      <div
+        style={{
+          background: '#FFFFFF',
+          border: '1px solid #E2E8F0',
+          borderRadius: 18,
+          padding: 16
+        }}
+      >
+        <div style={{ fontWeight: 800, fontSize: 14, color: '#0F172A', marginBottom: 10 }}>
+          📿 দৈনিক সাধারণ আমল (+২০ নেকী)
+        </div>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+          {DAILY_AMOL_ITEMS.map(item => {
+            const done = !!completed[item.id];
+            return (
+              <motion.div
+                key={item.id}
+                whileTap={{ scale: 0.98 }}
+                onClick={() => toggleTask(item.id, { title: item.label, points: item.neko, note: 'দৈনিক সাধারণ আমল' })}
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  padding: '10px 12px',
+                  borderRadius: 12,
+                  border: done ? '1.5px solid #10B981' : '1px solid #E2E8F0',
+                  background: done ? '#ECFDF5' : '#F8FAFC',
+                  cursor: 'pointer'
+                }}
+              >
+                <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                  <span>{item.icon}</span>
+                  <span style={{ fontSize: 13, fontWeight: 700, color: done ? '#065F46' : '#1E293B', textDecoration: done ? 'line-through' : 'none' }}>
+                    {item.label}
+                  </span>
+                </div>
+                <span style={{ fontSize: 11, fontWeight: 800, color: done ? '#059669' : '#64748B' }}>
+                  {done ? '✓ সম্পন্ন' : `+${item.neko}`}
+                </span>
+              </motion.div>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* 5. Gunah Muhasabah & Tawbah Recovery */}
+      <div
+        style={{
+          background: '#FFFFFF',
+          border: '1px solid #E2E8F0',
+          borderRadius: 18,
+          padding: 16
+        }}
+      >
+        <div style={{ fontWeight: 800, fontSize: 14, color: '#0F172A', marginBottom: 10 }}>
+          🛡️ গুনাহ মুহাসাবা ও তাওবাহ রিকভারি
+        </div>
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginBottom: gunahLog.length ? 12 : 0 }}>
+          {GUNAH_ITEMS.map(item => (
+            <motion.button
+              key={item.id}
+              type="button"
+              whileTap={{ scale: 0.94 }}
+              onClick={() => addGunah(item)}
+              style={{
+                padding: '6px 12px',
+                borderRadius: 999,
+                border: '1px solid #FCA5A5',
+                background: '#FEF2F2',
+                color: '#B91C1C',
+                fontSize: 12,
+                fontWeight: 700,
+                cursor: 'pointer'
+              }}
+            >
+              + {item.label} (-{item.weight})
+            </motion.button>
+          ))}
+        </div>
+
+        {gunahLog.slice(0, 4).map(g => (
+          <div
+            key={g.uid}
+            style={{
+              display: 'flex',
+              justifyContent: 'space-between',
+              alignItems: 'center',
+              padding: '8px 10px',
+              marginTop: 6,
+              borderRadius: 10,
+              background: g.recovered ? '#ECFDF5' : '#FFF1F2',
+              fontSize: 12
+            }}
+          >
+            <span style={{ color: g.recovered ? '#065F46' : '#991B1B', fontWeight: 600, textDecoration: g.recovered ? 'line-through' : 'none' }}>
+              {g.label} (-{g.weight})
+            </span>
+            {!g.recovered ? (
+              <button
+                type="button"
+                onClick={() => recoverGunah(g.uid)}
+                style={{
+                  padding: '4px 10px',
+                  borderRadius: 8,
+                  border: 'none',
+                  background: '#059669',
+                  color: '#FFFFFF',
+                  fontSize: 11,
+                  fontWeight: 700,
+                  cursor: 'pointer'
+                }}
+              >
+                তাওবাহ করেছি ✓
+              </button>
+            ) : (
+              <span style={{ color: '#059669', fontWeight: 700, fontSize: 11 }}>মাফ/রিকভার্ড ✓</span>
+            )}
+          </div>
+        ))}
+      </div>
+
+      {/* 6. Past Days Neki & Gunah History */}
+      {Object.keys(mizanHistory).length > 0 && (
+        <div
+          style={{
+            background: '#FFFFFF',
+            border: '1px solid #E2E8F0',
+            borderRadius: 18,
+            padding: 16
+          }}
+        >
+          <div style={{ fontWeight: 800, fontSize: 14, color: '#0F172A', marginBottom: 10 }}>
+            📅 বিগত দিনের মিজান হিস্ট্রি
+          </div>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+            {Object.keys(mizanHistory)
+              .sort((a, b) => b.localeCompare(a))
+              .slice(0, 14)
+              .map(dKey => {
+                const item = mizanHistory[dKey] || {};
+                const isToday = dKey === todayKey;
+                const n = isToday ? nekiScore : (item.nekiScore || 0);
+                const g = isToday ? gunahScore : (item.gunahScore || 0);
+                const net = n - g;
+                const logs = isToday ? activityLog : (item.activityLog || []);
+                const isOpen = expandedHistoryDay === dKey;
+                return (
+                  <div
+                    key={dKey}
+                    style={{
+                      borderRadius: 12,
+                      background: '#F8FAFC',
+                      border: '1px solid #E2E8F0',
+                      overflow: 'hidden'
+                    }}
+                  >
+                    <div
+                      onClick={() => setExpandedHistoryDay(isOpen ? null : dKey)}
+                      style={{
+                        display: 'flex',
+                        justifyContent: 'space-between',
+                        alignItems: 'center',
+                        padding: '8px 12px',
+                        fontSize: 12,
+                        cursor: 'pointer'
+                      }}
+                    >
+                      <span style={{ fontWeight: 700, color: '#334155' }}>
+                        {isOpen ? '▼' : '▶'} {isToday ? `${dKey} (আজ)` : dKey}
+                      </span>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 10, fontWeight: 700 }}>
+                        <span style={{ color: '#059669' }}>+{n}</span>
+                        <span style={{ color: '#DC2626' }}>-{g}</span>
+                        <span
+                          style={{
+                            padding: '2px 8px',
+                            borderRadius: 999,
+                            background: net >= 0 ? '#ECFDF5' : '#FEF2F2',
+                            color: net >= 0 ? '#059669' : '#DC2626'
+                          }}
+                        >
+                          {net >= 0 ? `+${net}` : net}
+                        </span>
+                      </div>
+                    </div>
+                    {isOpen && (
+                      <div style={{ borderTop: '1px dashed #CBD5E1', padding: '8px 12px', background: '#FFFFFF', display: 'flex', flexDirection: 'column', gap: 6 }}>
+                        {logs.length === 0 ? (
+                          <div style={{ fontSize: 11.5, color: '#94A3B8' }}>কোনো বিস্তারিত লগ নেই</div>
+                        ) : (
+                          logs.map(l => (
+                            <div key={l.uid} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: 11.5 }}>
+                              <div>
+                                <span style={{ color: '#64748B', marginRight: 6 }}>{l.time}</span>
+                                <span style={{ fontWeight: 700, color: '#1E293B' }}>{l.title}</span>
+                                <span style={{ color: '#64748B', marginLeft: 6 }}>({l.note})</span>
+                              </div>
+                              <span style={{ fontWeight: 800, color: l.type === 'gunah' ? '#DC2626' : '#059669' }}>
+                                {l.points > 0 ? `+${l.points}` : l.points}
+                              </span>
+                            </div>
+                          ))
+                        )}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+          </div>
+        </div>
+      )}
+        </>
+      )}
     </motion.div>
   );
 }
