@@ -6,6 +6,7 @@ import CustomFeatureManager from '../components/CustomFeatureManager';
 import AdminStoriesTab from '../components/AdminStoriesTab';
 import AdminAILearningTab from '../components/AdminAILearningTab';
 import AdminVoiceCommands from '../components/AdminVoiceCommands';
+import AdminOpenRouterCard from '../components/AdminOpenRouterCard';
 import { sendPushToUser, sendPushToAllUsers, getAllUserFCMTokens } from '../utils/pushNotifications';
 
 const MOOD_MAP = {
@@ -827,6 +828,7 @@ export default function AdminPage({
         <span className="admin-status-pill"><span className="admin-status-dot" />Live</span>
       </header>
       <main className="admin-mobile-content">
+        <AdminOpenRouterCard />
         <section className="admin-welcome-card">
           <div className="admin-welcome-copy">
             <small>CONTROL CENTER</small>

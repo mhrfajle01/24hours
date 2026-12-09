@@ -2,6 +2,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { collection, query, where, onSnapshot } from 'firebase/firestore';
 import { db } from '../firebase/firebase';
+import { askOpenRouterIntent } from '../utils/openrouter';
 
 const DEFAULT_ISLAMIC_COMMANDS = [
   {
@@ -226,9 +227,28 @@ export default function VoiceAssistant({ mode = 'islamic', onAction }) {
     );
 
     if (!matched) {
-      const fallback = 'দুঃখিত, কথাটা ঠিক বুঝতে পারিনি। আবার একটু বলবেন? যেমন: নামাজের সময় বা তাসবিহ।';
-      setReply(fallback);
-      speak(fallback);
+      setReply('🤖 চিন্তা করছি...');
+      askOpenRouterIntent(rawText)
+        .then((res) => {
+          const finalReply = res?.reply || 'দুঃখিত, উত্তর পাওয়া যায়নি।';
+          setReply(finalReply);
+          speak(finalReply);
+          if (onAction) {
+            if (res?.action === 'switch_tab' && res?.target) {
+              onAction('switch_tab', res.target, rawText);
+              setTimeout(() => setIsOpen(false), 600);
+            } else if (res?.action === 'read_dua') {
+              onAction('switch_tab', 'dua', rawText);
+            } else if (res?.action === 'mark_salat' && res?.waqt && res?.status) {
+              onAction('mark_salat', `${res.waqt}:${res.status}`, rawText);
+            }
+          }
+        })
+        .catch(() => {
+          const fallback = 'দুঃখিত, কথাটা ঠিক বুঝতে পারিনি। আবার একটু বলবেন? যেমন: নামাজের সময় বা তাসবিহ।';
+          setReply(fallback);
+          speak(fallback);
+        });
       return;
     }
 
