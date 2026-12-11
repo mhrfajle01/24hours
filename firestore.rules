@@ -47,6 +47,15 @@ service cloud.firestore {
         );
       }
 
+      // Password Manager Vault (Premium feature)
+      match /passwords/{passwordId} {
+        allow read, write: if isAdmin() || (
+          isAuthenticated()
+          && request.auth.uid == userId
+          && get(/databases/$(database)/documents/users/$(userId)).data.premiumFeatures.passwordVault == true
+        );
+      }
+
       // Quick Bazar & Tour sessions and history
       match /quick_sessions/{sessionId} {
         allow read, write: if isAdmin() || (isAuthenticated() && request.auth.uid == userId);

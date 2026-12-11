@@ -7,6 +7,7 @@ export default function AdminPremiumFeaturesTab() {
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
   const [filter, setFilter] = useState('all'); // all | enabled | disabled
+  const [featureKey, setFeatureKey] = useState('promptVault'); // promptVault | passwordVault
   const [toastMsg, setToastMsg] = useState(null);
 
   const showToast = (msg, type = 'success') => {
@@ -31,7 +32,7 @@ export default function AdminPremiumFeaturesTab() {
   const filteredUsers = useMemo(() => {
     const q = search.trim().toLowerCase();
     return users.filter((u) => {
-      const enabled = Boolean(u.premiumFeatures?.promptVault);
+      const enabled = Boolean(u.premiumFeatures?.[featureKey]);
       if (filter === 'enabled' && !enabled) return false;
       if (filter === 'disabled' && enabled) return false;
       if (!q) return true;
@@ -42,17 +43,17 @@ export default function AdminPremiumFeaturesTab() {
         u.id.toLowerCase().includes(q)
       );
     });
-  }, [users, search, filter]);
+  }, [users, search, filter, featureKey]);
 
   const enabledCount = useMemo(
-    () => users.filter((u) => Boolean(u.premiumFeatures?.promptVault)).length,
-    [users]
+    () => users.filter((u) => Boolean(u.premiumFeatures?.[featureKey])).length,
+    [users, featureKey]
   );
 
   const togglePromptVault = async (user) => {
-    const nextVal = !Boolean(user.premiumFeatures?.promptVault);
+    const nextVal = !Boolean(user.premiumFeatures?.[featureKey]);
     try {
-      await updateDoc(doc(db, 'users', user.id), { 'premiumFeatures.promptVault': nextVal });
+      await updateDoc(doc(db, 'users', user.id), { [`premiumFeatures.${featureKey}`]: nextVal });
       showToast(`${user.displayName || user.email || 'User'} ${nextVal ? 'unlocked' : 'locked'}`);
     } catch {
       showToast('Failed to update user permission', 'error');
@@ -64,7 +65,7 @@ export default function AdminPremiumFeaturesTab() {
     try {
       const batch = writeBatch(db);
       filteredUsers.forEach((u) => {
-        batch.update(doc(db, 'users', u.id), { 'premiumFeatures.promptVault': enable });
+        batch.update(doc(db, 'users', u.id), { [`premiumFeatures.${featureKey}`]: enable });
       });
       await batch.commit();
       showToast(`${enable ? 'Enabled' : 'Locked'} ${filteredUsers.length} users`);
@@ -98,7 +99,7 @@ export default function AdminPremiumFeaturesTab() {
       <div className="admin-section-heading">
         <div>
           <small>PREMIUM ACCESS</small>
-          <h2>🔐 Prompt Vault Permissions</h2>
+          <h2>{featureKey === 'promptVault' ? '🔐 Prompt Vault' : '🛡️ Password Vault'} Permissions</h2>
         </div>
         <span
           className="badge rounded-pill px-3 py-2"
@@ -106,6 +107,27 @@ export default function AdminPremiumFeaturesTab() {
         >
           {enabledCount} / {users.length} Enabled
         </span>
+      </div>
+
+      {/* Feature Selector */}
+      <div className="d-flex gap-2 mb-3">
+        {[
+          { id: 'promptVault', label: '🔐 Prompt Vault' },
+          { id: 'passwordVault', label: '🛡️ Password Vault' },
+        ].map((f) => (
+          <button
+            key={f.id}
+            onClick={() => setFeatureKey(f.id)}
+            className="btn btn-sm rounded-3 fw-semibold"
+            style={{
+              background: featureKey === f.id ? 'linear-gradient(135deg, #6366f1, #06b6d4)' : '#f1f5f9',
+              color: featureKey === f.id ? '#fff' : '#334155',
+              border: 'none',
+            }}
+          >
+            {f.label}
+          </button>
+        ))}
       </div>
 
       {/* Search */}
@@ -168,7 +190,7 @@ export default function AdminPremiumFeaturesTab() {
           }}
         >
           {filteredUsers.map((user) => {
-            const isEnabled = Boolean(user.premiumFeatures?.promptVault);
+            const isEnabled = Boolean(user.premiumFeatures?.[featureKey]);
             const displayName = user.displayName || user.name || 'Unnamed User';
             const initials = displayName.slice(0, 2).toUpperCase();
 

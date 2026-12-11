@@ -23,6 +23,7 @@ import PrayerChecklist from '../components/PrayerChecklist';
 import PointsModal from '../components/PointsModal';
 import IslamicPage from './IslamicPage';
 import PromptVaultPage from './PromptVaultPage';
+import PasswordVaultPage from './PasswordVaultPage';
 import JournalPage from './JournalPage';
 import StreaksPage from './StreaksPage';
 import StoriesPage from './StoriesPage';
@@ -335,6 +336,8 @@ export default function Home() {
   const [isIslamicPageOpen, setIsIslamicPageOpen] = useState(false);
   const [isPromptVaultOpen, setIsPromptVaultOpen] = useState(false);
   const [hasPromptVaultAccess, setHasPromptVaultAccess] = useState(false);
+  const [isPasswordVaultOpen, setIsPasswordVaultOpen] = useState(false);
+  const [hasPasswordVaultAccess, setHasPasswordVaultAccess] = useState(false);
 
   useEffect(() => {
     if (!currentUser?.uid) {
@@ -343,7 +346,9 @@ export default function Home() {
     }
     const unsub = onSnapshot(doc(db, 'users', currentUser.uid), (snap) => {
       const data = snap.data();
-      setHasPromptVaultAccess(Boolean(data?.premiumFeatures?.promptVault || data?.role === 'admin' || data?.isAdmin));
+      const isAdm = Boolean(data?.role === 'admin' || data?.isAdmin);
+      setHasPromptVaultAccess(Boolean(data?.premiumFeatures?.promptVault || isAdm));
+      setHasPasswordVaultAccess(Boolean(data?.premiumFeatures?.passwordVault || isAdm));
     });
     return () => unsub();
   }, [currentUser?.uid]);
@@ -389,6 +394,9 @@ export default function Home() {
       setIsLocalAIOpen(path === '/mhrbot');
       setIsIslamicPageOpen(path === '/islamic');
       setIsPromptVaultOpen(path === '/prompt-vault' || path.startsWith('/prompt-vault/'));
+      setIsPasswordVaultOpen(
+        path === '/password-vault' || path.startsWith('/password-vault/') || path === '/password-generator'
+      );
       if (path === '/settings') setActiveModal('settings');
       else if (activeModal === 'settings') setActiveModal(null);
     };
@@ -2120,6 +2128,18 @@ export default function Home() {
   }
 
   // ── Islamic Hub Page: Full separate Light-theme page ────────────────────
+  if (isPasswordVaultOpen) {
+    return (
+      <PasswordVaultPage
+        currentUser={currentUser}
+        onBack={() => {
+          setIsPasswordVaultOpen(false);
+          navigateTo('/');
+        }}
+      />
+    );
+  }
+
   if (isPromptVaultOpen) {
     return (
       <PromptVaultPage
@@ -2481,6 +2501,15 @@ export default function Home() {
                       }
                       setIsPromptVaultOpen(true);
                       navigateTo('/prompt-vault');
+                    }}
+                    hasPasswordVaultAccess={hasPasswordVaultAccess}
+                    onOpenPasswordVault={() => {
+                      if (!hasPasswordVaultAccess) {
+                        toast.error('🔒 Password Vault is a Premium feature. Contact Admin to unlock!');
+                        return;
+                      }
+                      setIsPasswordVaultOpen(true);
+                      navigateTo('/password-vault');
                     }}
                     salatPendingCount={salatPendingCount}
                   />

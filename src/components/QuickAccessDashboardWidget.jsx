@@ -22,7 +22,8 @@ const baseFeatures = [
   { id: 'shift-tracker', title: 'Shift Tracker', icon: 'bi-stopwatch', color: '#1CB0F6' },
   { id: 'issue-tracker', title: 'Issue Tracker', icon: 'bi-bug', color: '#EF4444' },
   { id: 'islamic', title: 'Islamic Hub', icon: 'bi-moon-stars', color: '#059669' },
-  { id: 'prompt-vault', title: 'Prompt Vault', icon: 'bi-safe2-fill', color: 'linear-gradient(135deg, #d946ef, #06b6d4)' }
+  { id: 'prompt-vault', title: 'Prompt Vault', icon: 'bi-safe2-fill', color: 'linear-gradient(135deg, #d946ef, #06b6d4)' },
+  { id: 'password-vault', title: 'Password Vault', icon: 'bi-shield-lock-fill', color: 'linear-gradient(135deg, #6366f1, #06b6d4)' }
 ];
 
 export default function QuickAccessDashboardWidget({ 
@@ -47,6 +48,8 @@ export default function QuickAccessDashboardWidget({
   onOpenIslamic,
   onOpenPromptVault,
   hasPromptVaultAccess = false,
+  onOpenPasswordVault,
+  hasPasswordVaultAccess = false,
   salatPendingCount = 0
 }) {
   const [pinnedFeatures, setPinnedFeatures] = useState([]);
@@ -211,6 +214,7 @@ export default function QuickAccessDashboardWidget({
     if (id === 'issue-tracker') onOpenIssueTracker?.();
     if (id === 'islamic') onOpenIslamic?.();
     if (id === 'prompt-vault') onOpenPromptVault?.();
+    if (id === 'password-vault') onOpenPasswordVault?.();
   };
 
   if (pinnedFeatures.length === 0) {
@@ -421,7 +425,7 @@ export default function QuickAccessDashboardWidget({
                       {salatPendingCount}
                     </span>
                   )}
-                  {feature.id === 'prompt-vault' && !hasPromptVaultAccess && (
+                  {((feature.id === 'prompt-vault' && !hasPromptVaultAccess) || (feature.id === 'password-vault' && !hasPasswordVaultAccess)) && (
                     <span 
                       className="position-absolute top-0 start-100 translate-middle badge rounded-pill bg-dark border border-warning text-warning"
                       style={{ fontSize: '0.6rem', padding: '0.25em 0.4em' }}
