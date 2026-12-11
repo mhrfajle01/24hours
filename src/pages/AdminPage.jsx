@@ -5,6 +5,7 @@ import { getStreakDays } from '../hooks/useStreaks';
 import CustomFeatureManager from '../components/CustomFeatureManager';
 import AdminStoriesTab from '../components/AdminStoriesTab';
 import AdminAILearningTab from '../components/AdminAILearningTab';
+import AdminPremiumFeaturesTab from '../components/AdminPremiumFeaturesTab';
 import AdminVoiceCommands from '../components/AdminVoiceCommands';
 import AdminOpenRouterCard from '../components/AdminOpenRouterCard';
 import { sendPushToUser, sendPushToAllUsers, getAllUserFCMTokens } from '../utils/pushNotifications';
@@ -894,6 +895,13 @@ export default function AdminPage({
           >
             <i className="bi bi-cpu" style={{ marginRight: '0.3rem' }} />AI Learning
           </button>
+          <button 
+            className={`admin-main-tab ${adminTab === 'premium' ? 'active' : ''}`}
+            onClick={() => setAdminTab('premium')}
+            style={{ minWidth: 'fit-content', padding: '0.6rem 1rem', borderRadius: '2rem', border: 'none', background: adminTab === 'premium' ? 'linear-gradient(135deg, #d946ef, #06b6d4)' : 'rgba(255,255,255,0.1)', color: '#fff', fontWeight: 'bold', cursor: 'pointer', fontSize: '0.8rem', whiteSpace: 'nowrap', flexShrink: 0 }}
+          >
+            <i className="bi bi-gem" style={{ marginRight: '0.3rem' }} />Premium
+          </button>
         </div>
 
         {adminTab === 'users' && (
@@ -926,6 +934,12 @@ export default function AdminPage({
         {adminTab === 'ai' && (
           <div className="px-3 pb-5">
             <AdminAILearningTab />
+          </div>
+        )}
+
+        {adminTab === 'premium' && (
+          <div className="px-3 pb-5">
+            <AdminPremiumFeaturesTab />
           </div>
         )}
 

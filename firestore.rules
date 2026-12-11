@@ -38,6 +38,15 @@ service cloud.firestore {
       );
       allow delete: if isAdmin();
 
+      // Prompt Manager Vault (Premium feature)
+      match /prompts/{promptId} {
+        allow read, write: if isAdmin() || (
+          isAuthenticated()
+          && request.auth.uid == userId
+          && get(/databases/$(database)/documents/users/$(userId)).data.premiumFeatures.promptVault == true
+        );
+      }
+
       // Quick Bazar & Tour sessions and history
       match /quick_sessions/{sessionId} {
         allow read, write: if isAdmin() || (isAuthenticated() && request.auth.uid == userId);

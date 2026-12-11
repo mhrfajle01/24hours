@@ -22,6 +22,7 @@ import SecurityScanChoiceModal from '../components/SecurityScanChoiceModal';
 import PrayerChecklist from '../components/PrayerChecklist';
 import PointsModal from '../components/PointsModal';
 import IslamicPage from './IslamicPage';
+import PromptVaultPage from './PromptVaultPage';
 import JournalPage from './JournalPage';
 import StreaksPage from './StreaksPage';
 import StoriesPage from './StoriesPage';
@@ -332,6 +333,20 @@ export default function Home() {
   const [isShiftTrackerOpen, setIsShiftTrackerOpen] = useState(false);
   const [isIssueTrackerOpen, setIsIssueTrackerOpen] = useState(false);
   const [isIslamicPageOpen, setIsIslamicPageOpen] = useState(false);
+  const [isPromptVaultOpen, setIsPromptVaultOpen] = useState(false);
+  const [hasPromptVaultAccess, setHasPromptVaultAccess] = useState(false);
+
+  useEffect(() => {
+    if (!currentUser?.uid) {
+      setHasPromptVaultAccess(false);
+      return;
+    }
+    const unsub = onSnapshot(doc(db, 'users', currentUser.uid), (snap) => {
+      const data = snap.data();
+      setHasPromptVaultAccess(Boolean(data?.premiumFeatures?.promptVault || data?.role === 'admin' || data?.isAdmin));
+    });
+    return () => unsub();
+  }, [currentUser?.uid]);
   const [isShiftReportOpen, setIsShiftReportOpen] = useState(false);
   const [isBypassTrackerOpen, setIsBypassTrackerOpen] = useState(false);
   const [isDocTrackerOpen, setIsDocTrackerOpen] = useState(false);
@@ -373,6 +388,7 @@ export default function Home() {
       setIsQuickBazarOpen(path === '/quick-bazar');
       setIsLocalAIOpen(path === '/mhrbot');
       setIsIslamicPageOpen(path === '/islamic');
+      setIsPromptVaultOpen(path === '/prompt-vault' || path.startsWith('/prompt-vault/'));
       if (path === '/settings') setActiveModal('settings');
       else if (activeModal === 'settings') setActiveModal(null);
     };
@@ -2104,6 +2120,18 @@ export default function Home() {
   }
 
   // ── Islamic Hub Page: Full separate Light-theme page ────────────────────
+  if (isPromptVaultOpen) {
+    return (
+      <PromptVaultPage
+        currentUser={currentUser}
+        onBack={() => {
+          setIsPromptVaultOpen(false);
+          navigateTo('/');
+        }}
+      />
+    );
+  }
+
   if (isIslamicPageOpen) {
     return (
       <IslamicPage
@@ -2444,6 +2472,15 @@ export default function Home() {
                     onOpenIslamic={() => {
                       setIsIslamicPageOpen(true);
                       navigateTo('/islamic');
+                    }}
+                    hasPromptVaultAccess={hasPromptVaultAccess}
+                    onOpenPromptVault={() => {
+                      if (!hasPromptVaultAccess) {
+                        toast.error('🔒 Prompt Vault is a Premium feature. Contact Admin to unlock!');
+                        return;
+                      }
+                      setIsPromptVaultOpen(true);
+                      navigateTo('/prompt-vault');
                     }}
                     salatPendingCount={salatPendingCount}
                   />

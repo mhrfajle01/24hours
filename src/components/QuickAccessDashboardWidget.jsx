@@ -21,7 +21,8 @@ const baseFeatures = [
   { id: 'task-planner', title: 'Task Planner', icon: 'bi-file-earmark-spreadsheet', color: '#17a2b8' },
   { id: 'shift-tracker', title: 'Shift Tracker', icon: 'bi-stopwatch', color: '#1CB0F6' },
   { id: 'issue-tracker', title: 'Issue Tracker', icon: 'bi-bug', color: '#EF4444' },
-  { id: 'islamic', title: 'Islamic Hub', icon: 'bi-moon-stars', color: '#059669' }
+  { id: 'islamic', title: 'Islamic Hub', icon: 'bi-moon-stars', color: '#059669' },
+  { id: 'prompt-vault', title: 'Prompt Vault', icon: 'bi-safe2-fill', color: 'linear-gradient(135deg, #d946ef, #06b6d4)' }
 ];
 
 export default function QuickAccessDashboardWidget({ 
@@ -44,6 +45,8 @@ export default function QuickAccessDashboardWidget({
   onOpenShiftTracker,
   onOpenIssueTracker,
   onOpenIslamic,
+  onOpenPromptVault,
+  hasPromptVaultAccess = false,
   salatPendingCount = 0
 }) {
   const [pinnedFeatures, setPinnedFeatures] = useState([]);
@@ -207,6 +210,7 @@ export default function QuickAccessDashboardWidget({
     if (id === 'shift-tracker') onOpenShiftTracker?.();
     if (id === 'issue-tracker') onOpenIssueTracker?.();
     if (id === 'islamic') onOpenIslamic?.();
+    if (id === 'prompt-vault') onOpenPromptVault?.();
   };
 
   if (pinnedFeatures.length === 0) {
@@ -415,6 +419,15 @@ export default function QuickAccessDashboardWidget({
                       style={{ fontSize: '0.65rem', padding: '0.25em 0.45em' }}
                     >
                       {salatPendingCount}
+                    </span>
+                  )}
+                  {feature.id === 'prompt-vault' && !hasPromptVaultAccess && (
+                    <span 
+                      className="position-absolute top-0 start-100 translate-middle badge rounded-pill bg-dark border border-warning text-warning"
+                      style={{ fontSize: '0.6rem', padding: '0.25em 0.4em' }}
+                      title="Premium Feature - Contact Admin to unlock"
+                    >
+                      <i className="bi bi-lock-fill"></i>
                     </span>
                   )}
                 </div>
