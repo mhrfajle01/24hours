@@ -37,10 +37,10 @@ export default function AdminOpenRouterCard() {
   };
 
   return (
-    <div style={{ background: '#fff', border: '1px solid #e2e8f0', borderRadius: 16, padding: 16, marginBottom: 16 }}>
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
-        <h5 style={{ margin: 0, fontWeight: 800 }}>🤖 OpenRouter AI & Voice Settings</h5>
-        <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 13, fontWeight: 700, cursor: 'pointer' }}>
+    <div style={{ background: '#fff', color: '#0f172a', border: '1px solid #e2e8f0', borderRadius: 16, padding: 16, marginBottom: 16 }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10, flexWrap: 'wrap', gap: 8 }}>
+        <h5 style={{ margin: 0, fontWeight: 800, color: '#0f172a' }}>🤖 OpenRouter AI & Voice Settings</h5>
+        <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 13, fontWeight: 700, cursor: 'pointer', color: '#0f172a' }}>
           <input type="checkbox" checked={enabled} onChange={e => setEnabled(e.target.checked)} />
           Enable AI
         </label>
@@ -51,15 +51,15 @@ export default function AdminOpenRouterCard() {
           placeholder="OpenRouter API Key (sk-or-v1-...)"
           value={apiKey}
           onChange={e => setApiKey(e.target.value)}
-          style={{ padding: '8px 12px', borderRadius: 10, border: '1px solid #cbd5e1', fontSize: 13 }}
+          style={{ padding: '8px 12px', borderRadius: 10, border: '1px solid #cbd5e1', fontSize: 13, color: '#0f172a', background: '#f8fafc' }}
         />
-        <div style={{ display: 'flex', gap: 8 }}>
+        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
           <input
             type="text"
             placeholder="Model (e.g. google/gemini-2.0-flash-001)"
             value={model}
             onChange={e => setModel(e.target.value)}
-            style={{ flex: 1, padding: '8px 12px', borderRadius: 10, border: '1px solid #cbd5e1', fontSize: 13 }}
+            style={{ flex: 1, minWidth: '180px', padding: '8px 12px', borderRadius: 10, border: '1px solid #cbd5e1', fontSize: 13, color: '#0f172a', background: '#f8fafc' }}
           />
           <button
             type="submit"

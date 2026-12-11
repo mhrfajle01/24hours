@@ -829,7 +829,7 @@ export default function AdminPage({
         <span className="admin-status-pill"><span className="admin-status-dot" />Live</span>
       </header>
       <main className="admin-mobile-content">
-        <AdminOpenRouterCard />
+
         <section className="admin-welcome-card">
           <div className="admin-welcome-copy">
             <small>CONTROL CENTER</small>
@@ -902,6 +902,20 @@ export default function AdminPage({
           >
             <i className="bi bi-gem" style={{ marginRight: '0.3rem' }} />Premium
           </button>
+          <button 
+            className={`admin-main-tab ${adminTab === 'voice' ? 'active' : ''}`}
+            onClick={() => setAdminTab('voice')}
+            style={{ minWidth: 'fit-content', padding: '0.6rem 1rem', borderRadius: '2rem', border: 'none', background: adminTab === 'voice' ? '#0ea5e9' : 'rgba(255,255,255,0.1)', color: '#fff', fontWeight: 'bold', cursor: 'pointer', fontSize: '0.8rem', whiteSpace: 'nowrap', flexShrink: 0 }}
+          >
+            <i className="bi bi-mic-fill" style={{ marginRight: '0.3rem' }} />Voice
+          </button>
+          <button 
+            className={`admin-main-tab ${adminTab === 'openrouter' ? 'active' : ''}`}
+            onClick={() => setAdminTab('openrouter')}
+            style={{ minWidth: 'fit-content', padding: '0.6rem 1rem', borderRadius: '2rem', border: 'none', background: adminTab === 'openrouter' ? '#10b981' : 'rgba(255,255,255,0.1)', color: '#fff', fontWeight: 'bold', cursor: 'pointer', fontSize: '0.8rem', whiteSpace: 'nowrap', flexShrink: 0 }}
+          >
+            <i className="bi bi-robot" style={{ marginRight: '0.3rem' }} />OpenRouter
+          </button>
         </div>
 
         {adminTab === 'users' && (
@@ -940,6 +954,18 @@ export default function AdminPage({
         {adminTab === 'premium' && (
           <div className="px-3 pb-5">
             <AdminPremiumFeaturesTab />
+          </div>
+        )}
+
+        {adminTab === 'voice' && (
+          <div className="px-3 pb-5">
+            <AdminVoiceCommands />
+          </div>
+        )}
+
+        {adminTab === 'openrouter' && (
+          <div className="px-3 pb-5">
+            <AdminOpenRouterCard />
           </div>
         )}
 
@@ -1265,7 +1291,7 @@ export default function AdminPage({
           </div>
         </div>
       )}
-      <AdminVoiceCommands />
+
     </div>
   );
 }
