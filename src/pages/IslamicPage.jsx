@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { db } from '../firebase/firebase';
-import { doc, getDoc, setDoc } from 'firebase/firestore';
+import { doc, getDoc, onSnapshot, setDoc } from 'firebase/firestore';
 import SalatPendingReviewModal from '../components/SalatPendingReviewModal';
 import IslamicReportCharts from '../components/IslamicReportCharts';
 import { sendLocalNotification, requestNotificationPermission } from '../utils/notifications';
@@ -298,6 +298,147 @@ export default function IslamicPage({ currentUser, onBack }) {
   const [salatHistory, setSalatHistory] = useState(() => {
     try { return JSON.parse(localStorage.getItem(lsKey('islamic_salat_history'))) || {}; } catch { return {}; }
   });
+  const [hpCoins, setHpCoins] = useState(() => {
+    try { return Math.max(0, parseInt(localStorage.getItem(lsKey('islamic_hp_coins')) || '0', 10) || 0); } catch { return 0; }
+  });
+  const [hpTickerStatus, setHpTickerStatus] = useState('idle'); // 'bonus' | 'penalty' | 'idle'
+  const [hpDeltaBadge, setHpDeltaBadge] = useState(null);
+  const [hpModalOpen, setHpModalOpen] = useState(false);
+  const [ranksGuideOpen, setRanksGuideOpen] = useState(false);
+  const [celebration, setCelebration] = useState(null);
+  const [lockedAchInfo, setLockedAchInfo] = useState(null);
+  const curMonthKey = bd.todayKey.slice(0, 7);
+  const [claimedAchs, setClaimedAchs] = useState(() => {
+    try { return JSON.parse(localStorage.getItem(lsKey(`islamic_claimed_achs_${curMonthKey}`)) || '[]'); } catch { return []; }
+  });
+  useEffect(() => {
+    try {
+      const lastM = localStorage.getItem(lsKey('islamic_last_checked_month'));
+      if (!lastM) {
+        localStorage.setItem(lsKey('islamic_last_checked_month'), curMonthKey);
+        syncToCloud({ lastCheckedMonth: curMonthKey });
+        return;
+      }
+      if (lastM < curMonthKey) {
+        const prevClaimed = JSON.parse(localStorage.getItem(lsKey(`islamic_claimed_achs_${lastM}`)) || '[]');
+        localStorage.setItem(lsKey('islamic_last_checked_month'), curMonthKey);
+        syncToCloud({ lastCheckedMonth: curMonthKey });
+        if (prevClaimed.length < 26) {
+          const ts = Date.now();
+          hpUpdatedAtRef.current = ts;
+          setHpCoins((prev) => {
+            if (prev <= 0) return prev;
+            const nextHp = Math.floor(prev * 0.5);
+            try {
+              localStorage.setItem(lsKey('islamic_hp_coins'), String(nextHp));
+              localStorage.setItem(lsKey('islamic_hp_updated_at'), String(ts));
+            } catch {}
+            syncToCloud({ hpCoins: nextHp, hpUpdatedAt: ts });
+            return nextHp;
+          });
+          setCelebration({
+            icon: '⚠️',
+            title: 'Monthly Penalty (-50% HP)',
+            subtitle: `গত মাসে (${lastM}) ২৬টি Achievement পূর্ণ না হওয়ায় (${prevClaimed.length}/২৬) আপনার ৫০% HP পয়েন্ট কাটা হয়েছে!`,
+          });
+        } else {
+          const ts = Date.now();
+          hpUpdatedAtRef.current = ts;
+          setHpCoins((prev) => {
+            if (prev <= 0) return prev;
+            const nextHp = Math.floor(prev * 1.5);
+            try {
+              localStorage.setItem(lsKey('islamic_hp_coins'), String(nextHp));
+              localStorage.setItem(lsKey('islamic_hp_updated_at'), String(ts));
+            } catch {}
+            syncToCloud({ hpCoins: nextHp, hpUpdatedAt: ts });
+            return nextHp;
+          });
+          try { playTone('success'); } catch {}
+          setCelebration({
+            icon: '🎉',
+            title: 'Monthly Bonus (+50% HP!)',
+            subtitle: `মাশাআল্লাহ! গত মাসে (${lastM}) ${prevClaimed.length}টি Achievement পূর্ণ করায় ৫০% বোনাস HP পেয়েছেন!`,
+          });
+        }
+      }
+    } catch {}
+  }, [curMonthKey]);
+  const HP_RANKS = [
+    { lv: 1, min: 0, icon: '🌱', name: 'Seeker', bn: 'পথযাত্রী' },
+    { lv: 2, min: 5000, icon: '🕊️', name: 'Awakened', bn: 'জাগ্রত' },
+    { lv: 3, min: 15000, icon: '🌿', name: 'Steadfast', bn: 'দৃঢ়প্রতিজ্ঞ' },
+    { lv: 4, min: 35000, icon: '🕌', name: 'Musalli', bn: 'মুসল্লি' },
+    { lv: 5, min: 75000, icon: '📢', name: 'Muazzin', bn: 'মুয়াজ্জিন' },
+    { lv: 6, min: 150000, icon: '⭐', name: 'Jamat Guardian', bn: 'জামাত প্রহরী' },
+    { lv: 7, min: 300000, icon: '🌙', name: 'Hafiz-ul-Waqt', bn: 'সময়ের রক্ষক' },
+    { lv: 8, min: 600000, icon: '🛡️', name: 'Salat Knight', bn: 'সালাত বীর' },
+    { lv: 9, min: 1200000, icon: '👑', name: 'Imam-ul-Jamat', bn: 'জামাতের ইমাম' },
+    { lv: 10, min: 2500000, icon: '✨', name: 'Qutb-ul-Waqt', bn: 'সময়ের ধ্রুবতারা' },
+  ];
+  const getRankInfo = (hp) => {
+    let idx = 0;
+    for (let i = 0; i < HP_RANKS.length; i++) {
+      if (hp >= HP_RANKS[i].min) idx = i;
+    }
+    const cur = HP_RANKS[idx];
+    const next = HP_RANKS[idx + 1] || null;
+    const pct = next ? Math.min(100, Math.max(0, ((hp - cur.min) / (next.min - cur.min)) * 100)) : 100;
+    return { cur, next, pct };
+  };
+  const rankInfo = getRankInfo(hpCoins);
+  const prevRankLvRef = React.useRef(rankInfo.cur.lv);
+  useEffect(() => {
+    if (rankInfo.cur.lv > prevRankLvRef.current) {
+      setCelebration({
+        icon: rankInfo.cur.icon,
+        title: `🎉 RANK UP! Lv.${rankInfo.cur.lv}`,
+        subtitle: `${rankInfo.cur.name} (${rankInfo.cur.bn})`,
+      });
+      syncToCloud({ hpRank: rankInfo.cur.lv });
+      try { playTone('success'); } catch {}
+    }
+    prevRankLvRef.current = rankInfo.cur.lv;
+  }, [rankInfo.cur.lv]);
+  const DEFAULT_HP_CONFIG = {
+    enabled: true,
+    jamatPoints: 1000,
+    ekakiPoints: 500,
+    onTimeBonus: 500,
+    kazaPoints: 200,
+    missedPenalty: -2000,
+    liveBonusPer5s: 10,
+    livePenaltyPer5s: 5,
+  };
+  const [hpConfig, setHpConfig] = useState(() => {
+    try {
+      const saved = JSON.parse(localStorage.getItem('islamic_hp_config') || 'null');
+      return saved ? { ...DEFAULT_HP_CONFIG, ...saved } : DEFAULT_HP_CONFIG;
+    } catch { return DEFAULT_HP_CONFIG; }
+  });
+  useEffect(() => {
+    const unsub = onSnapshot(doc(db, 'appConfig', 'hpCoins'), (snap) => {
+      if (snap.exists()) {
+        const nextCfg = { ...DEFAULT_HP_CONFIG, ...snap.data() };
+        setHpConfig(nextCfg);
+        try { localStorage.setItem('islamic_hp_config', JSON.stringify(nextCfg)); } catch {}
+      }
+    }, () => {});
+    return () => unsub();
+  }, []);
+
+  const hpTickRef = React.useRef(0);
+  const hpLastTickRef = React.useRef(
+    (() => {
+      try {
+        const v = parseInt(localStorage.getItem(lsKey('islamic_hp_last_tick')) || '0', 10);
+        return v > 0 ? v : Date.now();
+      } catch { return Date.now(); }
+    })()
+  );
+  const hpUpdatedAtRef = React.useRef(
+    (() => { try { return parseInt(localStorage.getItem(lsKey('islamic_hp_updated_at')) || '0', 10) || 0; } catch { return 0; } })()
+  );
 
   // Daily Amol Tracker: { [todayKey]: { tahajjud, duha, quran, morningAzkar, eveningAzkar, muhasabaTongue, muhasabaEyes, sadaqah } }
   const [amolHistory, setAmolHistory] = useState(() => {
@@ -488,6 +629,24 @@ export default function IslamicPage({ currentUser, onBack }) {
       if (typeof d.hijriOffset === 'number') { setHijriOffset(d.hijriOffset); localStorage.setItem(lsKey('islamic_hijri_offset'), String(d.hijriOffset)); }
       if (d.jamatTimes) { setJamatTimes(d.jamatTimes); localStorage.setItem(lsKey('islamic_jamat_times'), JSON.stringify(d.jamatTimes)); }
       if (d.salatHistory) { setSalatHistory(d.salatHistory); localStorage.setItem(lsKey('islamic_salat_history'), JSON.stringify(d.salatHistory)); }
+      if (Array.isArray(d[`claimedAchs_${curMonthKey}`])) {
+        const cloudAchs = d[`claimedAchs_${curMonthKey}`];
+        setClaimedAchs((prev) => {
+          const merged = Array.from(new Set([...prev, ...cloudAchs]));
+          try { localStorage.setItem(lsKey(`islamic_claimed_achs_${curMonthKey}`), JSON.stringify(merged)); } catch {}
+          return merged;
+        });
+      }
+      if (typeof d.lastCheckedMonth === 'string') {
+        try { localStorage.setItem(lsKey('islamic_last_checked_month'), d.lastCheckedMonth); } catch {}
+      }
+      if (typeof d.hpCoins === 'number' && typeof d.hpUpdatedAt === 'number' && d.hpUpdatedAt > hpUpdatedAtRef.current) {
+        const safeHp = Math.max(0, d.hpCoins);
+        setHpCoins(safeHp);
+        hpUpdatedAtRef.current = d.hpUpdatedAt || Date.now();
+        localStorage.setItem(lsKey('islamic_hp_coins'), String(safeHp));
+        localStorage.setItem(lsKey('islamic_hp_updated_at'), String(hpUpdatedAtRef.current));
+      }
       if (d.amolHistory) { setAmolHistory(d.amolHistory); localStorage.setItem(lsKey('islamic_amol_history'), JSON.stringify(d.amolHistory)); }
       if (d.qazaUmri) { setQazaUmri(d.qazaUmri); localStorage.setItem(lsKey('islamic_qaza_umri'), JSON.stringify(d.qazaUmri)); }
       if (d.missedLog) { setMissedLog(d.missedLog); localStorage.setItem(lsKey('islamic_missed_log'), JSON.stringify(d.missedLog)); }
@@ -696,13 +855,62 @@ export default function IslamicPage({ currentUser, onBack }) {
 
   const setPrayerStatus = (id, status, reason = '') => {
     const curStatus = getStatus(todayLog[id]);
+    const prevHpAwarded = (todayLog[id] && typeof todayLog[id] === 'object' ? todayLog[id].hpAwarded : 0) || 0;
     const nextStatus = curStatus === status ? null : status;
-    const nextVal = nextStatus ? { status: nextStatus, missedReason: nextStatus === 'missed' ? reason : '', markedAt: Date.now() } : null;
+
+    let newDelta = 0;
+    let isOnTime = false;
+    if (nextStatus) {
+      const now = new Date();
+      const curMin = now.getHours() * 60 + now.getMinutes();
+      const pMeta = PRAYERS_META.find((p) => p.id === id);
+      if (pMeta && selectedDate === bd.todayKey) {
+        const idx = PRAYERS_META.findIndex((p) => p.id === id);
+        const nextP = PRAYERS_META[idx + 1];
+        const rawStart = timings?.[pMeta.key] ? timings[pMeta.key].split(' ')[0] : pMeta.defaultTime;
+        const [sh, sm] = rawStart.split(':').map(Number);
+        const startMin = sh * 60 + sm;
+        let endMin = 23 * 60 + 59;
+        if (pMeta.id === 'fajr') {
+          const sr = timings?.Sunrise ? timings.Sunrise.split(' ')[0] : '06:15';
+          const [srh, srm] = sr.split(':').map(Number);
+          endMin = srh * 60 + srm;
+        } else if (nextP) {
+          const rawNext = timings?.[nextP.key] ? timings[nextP.key].split(' ')[0] : nextP.defaultTime;
+          const [nh, nm] = rawNext.split(':').map(Number);
+          endMin = nh * 60 + nm;
+        }
+        isOnTime = curMin >= startMin && curMin < endMin;
+      }
+      if (nextStatus === 'jamat') newDelta = hpConfig.jamatPoints + (isOnTime ? hpConfig.onTimeBonus : 0);
+      else if (nextStatus === 'alone') newDelta = hpConfig.ekakiPoints + (isOnTime ? hpConfig.onTimeBonus : 0);
+      else if (nextStatus === 'qaza') newDelta = hpConfig.kazaPoints;
+      else if (nextStatus === 'missed') newDelta = hpConfig.missedPenalty;
+    }
+
+    const netDelta = newDelta - prevHpAwarded;
+    const nextVal = nextStatus ? { status: nextStatus, missedReason: nextStatus === 'missed' ? reason : '', markedAt: Date.now(), hpAwarded: newDelta } : null;
     const nextDay = { ...todayLog, [id]: nextVal };
     const nextHist = { ...salatHistory, [selectedDate]: nextDay };
     setSalatHistory(nextHist);
     playTone(nextVal ? (nextStatus === 'missed' ? 'click' : 'success') : 'click');
     try { localStorage.setItem(lsKey('islamic_salat_history'), JSON.stringify(nextHist)); } catch {}
+
+    if (netDelta !== 0) {
+      const ts = Date.now();
+      hpUpdatedAtRef.current = ts;
+      setHpCoins((prev) => {
+        const nextHp = Math.max(0, prev + netDelta);
+        try {
+          localStorage.setItem(lsKey('islamic_hp_coins'), String(nextHp));
+          localStorage.setItem(lsKey('islamic_hp_updated_at'), String(ts));
+        } catch {}
+        syncToCloud({ hpCoins: nextHp, hpUpdatedAt: ts });
+        return nextHp;
+      });
+      setHpDeltaBadge({ val: netDelta, label: isOnTime && (nextStatus === 'jamat' || nextStatus === 'alone') ? 'On-Time Bonus!' : (nextStatus || 'Reverted') });
+      setTimeout(() => setHpDeltaBadge(null), 3000);
+    }
 
     let nextMissedLog = [...missedLog];
     let nextQaza = { ...qazaUmri };
@@ -884,6 +1092,106 @@ export default function IslamicPage({ currentUser, onBack }) {
   };
 
   // Report Stats (Today & Last 7 Days)
+  // Pure Time-Based HP Coins Ticker (Capped at BD Time 12:00 AM)
+  useEffect(() => {
+    if (!hpConfig.enabled) {
+      setHpTickerStatus('idle');
+      return;
+    }
+    const runHpTick = () => {
+      const nowMs = Date.now();
+      const bdOffset = 6 * 3600000;
+      const lastBd = new Date(hpLastTickRef.current + bdOffset);
+      lastBd.setUTCHours(23, 59, 59, 999);
+      const midnightTs = lastBd.getTime() - bdOffset;
+
+      const effectiveNow = Math.min(nowMs, midnightTs);
+      const ticks = Math.floor((effectiveNow - hpLastTickRef.current) / 5000);
+
+      if (ticks < 1) {
+        if (nowMs > midnightTs) {
+          hpLastTickRef.current = nowMs;
+          try { localStorage.setItem(lsKey('islamic_hp_last_tick'), String(nowMs)); } catch {}
+        }
+        return;
+      }
+
+      hpLastTickRef.current = nowMs;
+      try { localStorage.setItem(lsKey('islamic_hp_last_tick'), String(nowMs)); } catch {}
+      hpTickRef.current += 1;
+
+      if (activePendingWaqts.length > 0) {
+        const penalty = ticks * hpConfig.livePenaltyPer5s * activePendingWaqts.length;
+        setHpTickerStatus('penalty');
+        hpUpdatedAtRef.current = nowMs;
+        setHpCoins((prev) => {
+          const nextHp = Math.max(0, prev - penalty);
+          try {
+            localStorage.setItem(lsKey('islamic_hp_coins'), String(nextHp));
+            localStorage.setItem(lsKey('islamic_hp_updated_at'), String(nowMs));
+          } catch {}
+          if (ticks > 1 || hpTickRef.current % 12 === 0) syncToCloud({ hpCoins: nextHp, hpUpdatedAt: nowMs });
+          return nextHp;
+        });
+        return;
+      }
+
+      const now = new Date();
+      const curMin = now.getHours() * 60 + now.getMinutes();
+      const sr = timings?.Sunrise ? timings.Sunrise.split(' ')[0] : '06:15';
+      const [srh, srm] = sr.split(':').map(Number);
+      const sunriseMin = srh * 60 + srm;
+      let activeId = null;
+      for (let i = 0; i < PRAYERS_META.length; i++) {
+        const p = PRAYERS_META[i];
+        const nextP = PRAYERS_META[i + 1];
+        const rawStart = timings?.[p.key] ? timings[p.key].split(' ')[0] : p.defaultTime;
+        const [sh, sm] = rawStart.split(':').map(Number);
+        const startMin = sh * 60 + sm;
+        let endMin = 23 * 60 + 59;
+        if (p.id === 'fajr') endMin = sunriseMin;
+        else if (nextP) {
+          const rawNext = timings?.[nextP.key] ? timings[nextP.key].split(' ')[0] : nextP.defaultTime;
+          const [nh, nm] = rawNext.split(':').map(Number);
+          endMin = nh * 60 + nm;
+        }
+        if (curMin >= startMin && curMin < endMin) {
+          activeId = p.id;
+          break;
+        }
+      }
+
+      const activeSt = activeId ? getStatus((salatHistory[bd.todayKey] || {})[activeId]) : null;
+      let jamatReady = true;
+      if (activeSt === 'jamat' && activeId && jamatTimes?.[activeId]) {
+        const [jh, jm] = jamatTimes[activeId].split(':').map(Number);
+        if (!Number.isNaN(jh) && !Number.isNaN(jm)) {
+          jamatReady = curMin >= (jh * 60 + jm);
+        }
+      }
+      if ((activeSt === 'jamat' && jamatReady) || activeSt === 'alone') {
+        const bonus = ticks * hpConfig.liveBonusPer5s;
+        setHpTickerStatus('bonus');
+        hpUpdatedAtRef.current = nowMs;
+        setHpCoins((prev) => {
+          const nextHp = prev + bonus;
+          try {
+            localStorage.setItem(lsKey('islamic_hp_coins'), String(nextHp));
+            localStorage.setItem(lsKey('islamic_hp_updated_at'), String(nowMs));
+          } catch {}
+          if (ticks > 1 || hpTickRef.current % 12 === 0) syncToCloud({ hpCoins: nextHp, hpUpdatedAt: nowMs });
+          return nextHp;
+        });
+      } else {
+        setHpTickerStatus('idle');
+      }
+    };
+
+    runHpTick();
+    const hpTimer = setInterval(runHpTick, 5000);
+    return () => clearInterval(hpTimer);
+  }, [activePendingWaqts, timings, salatHistory, bd.todayKey, hpConfig, jamatTimes]);
+
   const jamatToday = PRAYERS_META.filter(p => getStatus(todayLog[p.id]) === 'jamat').length;
   const aloneToday = PRAYERS_META.filter(p => getStatus(todayLog[p.id]) === 'alone').length;
   const missedToday = PRAYERS_META.filter(p => getStatus(todayLog[p.id]) === 'missed').length;
@@ -1102,7 +1410,70 @@ export default function IslamicPage({ currentUser, onBack }) {
             </select>
           </div>
         </div>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
+          <style>{`
+            @keyframes hpFloatUp {
+              0%, 100% { transform: translateY(0px) scale(1); box-shadow: 0 2px 6px rgba(5,150,105,0.25); }
+              50% { transform: translateY(-2.5px) scale(1.06); box-shadow: 0 4px 10px rgba(5,150,105,0.45); }
+            }
+            @keyframes hpPulseWarn {
+              0%, 100% { transform: scale(1); box-shadow: 0 2px 6px rgba(220,38,38,0.25); }
+              50% { transform: scale(1.08); box-shadow: 0 4px 10px rgba(220,38,38,0.5); }
+            }
+          `}</style>
+          <button
+            type="button"
+            onClick={() => setHpModalOpen(true)}
+            style={{
+              position: 'relative',
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: 5,
+              padding: '5px 10px',
+              borderRadius: 999,
+              background: hpTickerStatus === 'penalty' ? '#FEF2F2' : hpTickerStatus === 'bonus' ? '#ECFDF5' : '#F8FAFC',
+              border: `1px solid ${hpTickerStatus === 'penalty' ? '#FECACA' : hpTickerStatus === 'bonus' ? '#A7F3D0' : '#E2E8F0'}`,
+              fontSize: 12,
+              fontWeight: 800,
+              color: hpTickerStatus === 'penalty' ? '#DC2626' : '#065F46',
+              cursor: 'pointer',
+              whiteSpace: 'nowrap',
+              flexShrink: 0,
+              fontVariantNumeric: 'tabular-nums',
+            }}
+            title="Click for HP Coins Guide & Live Status"
+          >
+            <span>🪙 {hpCoins.toLocaleString()}</span>
+            {hpTickerStatus === 'bonus' && <span style={{ fontSize: 10, color: '#059669' }}>▲</span>}
+            {hpTickerStatus === 'penalty' && <span style={{ fontSize: 10, color: '#DC2626' }}>▼</span>}
+            {(hpDeltaBadge || hpTickerStatus !== 'idle') && (
+              <span
+                style={{
+                  position: 'absolute',
+                  bottom: -10,
+                  right: 6,
+                  fontSize: 9.5,
+                  fontWeight: 800,
+                  padding: '0 5px',
+                  borderRadius: 999,
+                  background: (hpDeltaBadge ? hpDeltaBadge.val >= 0 : hpTickerStatus === 'bonus') ? '#059669' : '#DC2626',
+                  color: '#fff',
+                  lineHeight: '14px',
+                  boxShadow: '0 2px 6px rgba(0,0,0,0.12)',
+                  pointerEvents: 'none',
+                  animation: (hpDeltaBadge ? hpDeltaBadge.val >= 0 : hpTickerStatus === 'bonus')
+                    ? 'hpFloatUp 1.8s ease-in-out infinite'
+                    : 'hpPulseWarn 1.4s ease-in-out infinite',
+                }}
+              >
+                {hpDeltaBadge
+                  ? (hpDeltaBadge.val >= 0 ? `+${hpDeltaBadge.val}` : hpDeltaBadge.val)
+                  : hpTickerStatus === 'bonus'
+                    ? '+10/5s'
+                    : `-${5 * activePendingWaqts.length}/5s`}
+              </span>
+            )}
+          </button>
           <div style={{ textAlign: 'right' }} className="d-none d-sm-block">
             <div style={{ fontWeight: 800, fontSize: 13, color: '#065F46', fontVariantNumeric: 'tabular-nums' }}>{bd.timeStr}</div>
             <div style={{ fontSize: 10, color: '#64748B', fontWeight: 600 }}>GMT+6</div>
@@ -1129,6 +1500,434 @@ export default function IslamicPage({ currentUser, onBack }) {
           </button>
         </div>
       </header>
+
+      {/* Live Wakto, Jamat & HP Dashboard Card */}
+      {(() => {
+        const now = new Date();
+        const curMin = now.getHours() * 60 + now.getMinutes();
+        const sr = timings?.Sunrise ? timings.Sunrise.split(' ')[0] : '06:15';
+        const [srh, srm] = sr.split(':').map(Number);
+        const sunriseMin = srh * 60 + srm;
+        let curW = null;
+        for (let i = 0; i < PRAYERS_META.length; i++) {
+          const p = PRAYERS_META[i];
+          const nextP = PRAYERS_META[i + 1];
+          const rawStart = timings?.[p.key] ? timings[p.key].split(' ')[0] : p.defaultTime;
+          const [sh, sm] = rawStart.split(':').map(Number);
+          const startMin = sh * 60 + sm;
+          let endMin = 23 * 60 + 59;
+          if (p.id === 'fajr') endMin = sunriseMin;
+          else if (nextP) {
+            const rawNext = timings?.[nextP.key] ? timings[nextP.key].split(' ')[0] : nextP.defaultTime;
+            const [nh, nm] = rawNext.split(':').map(Number);
+            endMin = nh * 60 + nm;
+          }
+          if (curMin >= startMin && curMin < endMin) {
+            curW = { p, startMin, endMin, rawStart, rawEnd: `${String(Math.floor(endMin / 60)).padStart(2, '0')}:${String(endMin % 60).padStart(2, '0')}` };
+            break;
+          }
+        }
+        const fmtRem = (m) => (m >= 60 ? `${Math.floor(m / 60)}h ${m % 60}m` : `${m}m`);
+        const fajrMeta = PRAYERS_META[0];
+        const fajrRawStart = timings?.[fajrMeta.key] ? timings[fajrMeta.key].split(' ')[0] : fajrMeta.defaultTime;
+        const [fsh, fsm] = fajrRawStart.split(':').map(Number);
+        const fajrStartMin = fsh * 60 + fsm;
+        const targetId = curW ? curW.p.id : (curMin < fajrStartMin ? 'fajr' : null);
+        const jRaw = targetId && jamatTimes?.[targetId] ? jamatTimes[targetId] : '';
+        let jMin = null;
+        if (jRaw) {
+          const [jh, jm] = jRaw.split(':').map(Number);
+          if (!Number.isNaN(jh) && !Number.isNaN(jm)) jMin = jh * 60 + jm;
+        }
+        return (
+          <div style={{ maxWidth: 1100, margin: '10px auto 0', padding: '0 14px' }}>
+            <div style={{
+              background: '#fff',
+              borderRadius: 16,
+              border: `1px solid ${hpTickerStatus === 'penalty' ? '#FECACA' : hpTickerStatus === 'bonus' ? '#A7F3D0' : '#D1FAE5'}`,
+              padding: '10px 14px',
+              boxShadow: '0 4px 14px rgba(6,95,70,0.06)',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: 6,
+            }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 6, fontSize: 12 }}>
+                <span style={{ fontWeight: 800, color: '#065F46' }}>
+                  {curW
+                    ? `⏰ ${curW.p.name} (${curW.p.bn}): ${fmt12h(curW.rawStart)} – ${fmt12h(curW.rawEnd)} • বাকি ${fmtRem(curW.endMin - curMin)}`
+                    : curMin < fajrStartMin
+                      ? `🌙 পরবর্তী ওয়াক্ত: Fajr (${fmt12h(fajrRawStart)}) • বাকি ${fmtRem(fajrStartMin - curMin)}`
+                      : '🌙 এখন কোনো ওয়াক্ত চালু নেই (রাত ১২:০০টা – ফজর)'}
+                </span>
+                {(curW || curMin < fajrStartMin) && (
+                  <span style={{ fontWeight: 700, fontSize: 11.5, color: jMin !== null ? '#0F766E' : '#64748B', background: '#F0FDF4', padding: '2px 8px', borderRadius: 999, border: '1px solid #CCFBF1' }}>
+                    {jMin !== null
+                      ? (curMin < jMin ? `🕌 ${curW ? 'Jamat' : 'Fajr Jamat'}: ${fmt12h(jRaw)} (বাকি ${fmtRem(jMin - curMin)})` : `🕌 ${curW ? 'Jamat' : 'Fajr Jamat'}: ${fmt12h(jRaw)} (সময় হয়েছে)`)
+                      : `🕌 ${curW ? 'Jamat' : 'Fajr Jamat'} সময় সেট করা নেই`}
+                  </span>
+                )}
+              </div>
+              <div style={{
+                fontSize: 11.5,
+                fontWeight: 700,
+                padding: '6px 10px',
+                borderRadius: 10,
+                display: 'flex',
+                justifyContent: 'space-between',
+                alignItems: 'center',
+                gap: 8,
+                flexWrap: 'wrap',
+                background: hpTickerStatus === 'penalty' ? '#FEF2F2' : hpTickerStatus === 'bonus' ? '#ECFDF5' : '#F8FAFC',
+                color: hpTickerStatus === 'penalty' ? '#991B1B' : hpTickerStatus === 'bonus' ? '#065F46' : '#334155',
+              }}>
+                <span>
+                  {hpTickerStatus === 'penalty'
+                    ? `⚠️ ${activePendingWaqts.map(w => w.name).join(', ')} লগ করা হয়নি! প্রতি ৫ সেকেন্ডে -${hpConfig.livePenaltyPer5s * activePendingWaqts.length} HP কাটছে!`
+                    : hpTickerStatus === 'bonus'
+                      ? `🔥 মাশাআল্লাহ! সময়মতো সালাত লগ করায় প্রতি ৫ সেকেন্ডে +${hpConfig.liveBonusPer5s} HP বাড়ছে!`
+                      : `✨ ${curW ? curW.p.name : 'চালু ওয়াক্ত'} সময়মতো লগ করলে +${hpConfig.onTimeBonus} HP বোনাস + প্রতি ৫ সেকেন্ডে +${hpConfig.liveBonusPer5s} HP পাবেন!`}
+                </span>
+                {hpTickerStatus === 'penalty' && (
+                  <button
+                    type="button"
+                    onClick={() => setSalatPendingModalOpen(true)}
+                    style={{ border: 'none', background: '#DC2626', color: '#fff', borderRadius: 8, padding: '3px 10px', fontSize: 11, fontWeight: 800, cursor: 'pointer' }}
+                  >
+                    Log Now
+                  </button>
+                )}
+              </div>
+            </div>
+          </div>
+        );
+      })()}
+
+      {ranksGuideOpen && (
+        <div
+          style={{ position: 'fixed', inset: 0, zIndex: 1080, background: 'rgba(15,23,42,0.55)', backdropFilter: 'blur(4px)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 14 }}
+          onClick={() => setRanksGuideOpen(false)}
+        >
+          <div
+            style={{ background: '#fff', borderRadius: 18, maxWidth: 420, width: '100%', maxHeight: '85dvh', overflowY: 'auto', padding: 18, boxShadow: '0 20px 50px rgba(0,0,0,0.25)' }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
+              <div style={{ fontWeight: 800, fontSize: 16, color: '#065F46' }}>🏅 All 10 Ranks Guide</div>
+              <button type="button" onClick={() => setRanksGuideOpen(false)} style={{ border: 'none', background: '#F1F5F9', borderRadius: 8, padding: '4px 10px', fontWeight: 700, cursor: 'pointer' }}>✕</button>
+            </div>
+            <p style={{ fontSize: 12, color: '#475569', marginBottom: 10 }}>
+              প্রতিদিন জামাতে ও সময়মতো সালাত আদায় করে HP পয়েন্ট বাড়ান এবং উপরের Rank আনলক করুন!
+            </p>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+              {HP_RANKS.map((r) => {
+                const unlocked = hpCoins >= r.min;
+                const isCur = rankInfo.cur.lv === r.lv;
+                return (
+                  <div
+                    key={r.lv}
+                    style={{
+                      display: 'flex',
+                      justifyContent: 'space-between',
+                      alignItems: 'center',
+                      padding: '8px 10px',
+                      borderRadius: 10,
+                      fontSize: 12,
+                      background: isCur ? '#ECFDF5' : unlocked ? '#F8FAFC' : '#F1F5F9',
+                      border: isCur ? '1.5px solid #059669' : '1px solid #E2E8F0',
+                      opacity: unlocked ? 1 : 0.65,
+                    }}
+                  >
+                    <span style={{ fontWeight: 700, color: '#0F172A' }}>
+                      {r.icon} Lv.{r.lv} {r.name} <span style={{ color: '#64748B', fontWeight: 500 }}>({r.bn})</span>
+                    </span>
+                    <span style={{ fontWeight: 800, fontSize: 11, color: isCur ? '#059669' : unlocked ? '#0F172A' : '#64748B' }}>
+                      {isCur ? '⭐ Current' : unlocked ? '✔ Unlocked' : `${r.min.toLocaleString()}+ HP`}
+                    </span>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {celebration && (
+        <div
+          style={{ position: 'fixed', inset: 0, zIndex: 1100, background: 'rgba(6,78,59,0.88)', backdropFilter: 'blur(6px)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 20 }}
+          onClick={() => setCelebration(null)}
+        >
+          <style>{`
+            @keyframes duoPop {
+              0% { transform: scale(0.35); opacity: 0; }
+              65% { transform: scale(1.14); opacity: 1; }
+              100% { transform: scale(1); opacity: 1; }
+            }
+          `}</style>
+          <div
+            style={{ background: '#fff', borderRadius: 24, maxWidth: 340, width: '100%', padding: '28px 20px', textAlign: 'center', boxShadow: '0 25px 60px rgba(0,0,0,0.35)', animation: 'duoPop 0.55s cubic-bezier(0.22, 1, 0.36, 1)' }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div style={{ fontSize: 56, lineHeight: 1, marginBottom: 10 }}>{celebration.icon}</div>
+            <div style={{ fontWeight: 900, fontSize: 20, color: '#059669', marginBottom: 4 }}>{celebration.title}</div>
+            <div style={{ fontWeight: 700, fontSize: 15, color: '#0F172A', marginBottom: 16 }}>{celebration.subtitle}</div>
+            <button
+              type="button"
+              onClick={() => setCelebration(null)}
+              style={{ width: '100%', border: 'none', background: 'linear-gradient(135deg, #10B981, #059669)', color: '#fff', borderRadius: 12, padding: '10px 16px', fontSize: 14, fontWeight: 800, cursor: 'pointer' }}
+            >
+              Continue 🚀
+            </button>
+          </div>
+        </div>
+      )}
+
+      {hpModalOpen && (
+        <div
+          style={{ position: 'fixed', inset: 0, zIndex: 1050, background: 'rgba(15,23,42,0.55)', backdropFilter: 'blur(4px)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 14 }}
+          onClick={() => setHpModalOpen(false)}
+        >
+          <div
+            style={{ background: '#fff', borderRadius: 18, maxWidth: 440, width: '100%', maxHeight: '88dvh', overflowY: 'auto', padding: 18, boxShadow: '0 20px 50px rgba(0,0,0,0.2)' }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 12 }}>
+              <div style={{ fontWeight: 800, fontSize: 16, color: '#065F46' }}>🪙 HP Coins — {hpCoins.toLocaleString()} HP</div>
+              <button type="button" onClick={() => setHpModalOpen(false)} style={{ border: 'none', background: '#F1F5F9', borderRadius: 8, padding: '4px 10px', fontWeight: 700, cursor: 'pointer' }}>✕</button>
+            </div>
+
+            {/* Live Status */}
+            <div style={{
+              padding: 12, borderRadius: 12, marginBottom: 12, fontSize: 12.5,
+              background: hpTickerStatus === 'penalty' ? '#FEF2F2' : hpTickerStatus === 'bonus' ? '#ECFDF5' : '#F8FAFC',
+              border: `1px solid ${hpTickerStatus === 'penalty' ? '#FECACA' : hpTickerStatus === 'bonus' ? '#A7F3D0' : '#E2E8F0'}`,
+              color: hpTickerStatus === 'penalty' ? '#991B1B' : hpTickerStatus === 'bonus' ? '#065F46' : '#334155',
+            }}>
+              <div style={{ fontWeight: 800, marginBottom: 4 }}>
+                {hpTickerStatus === 'penalty' ? `🔴 Decreasing (-${hpConfig.livePenaltyPer5s * activePendingWaqts.length} HP / 5s)` : hpTickerStatus === 'bonus' ? `🟢 Increasing (+${hpConfig.liveBonusPer5s} HP / 5s)` : '⚪ Idle (0 HP / 5s)'}
+              </div>
+              <div>
+                {hpTickerStatus === 'penalty'
+                  ? `আগের ওয়াক্ত লগ করা হয়নি: ${activePendingWaqts.map(w => w.name).join(', ')}। পয়েন্ট কাটা বন্ধ করতে এখনই লগ করুন!`
+                  : hpTickerStatus === 'bonus'
+                    ? 'আপনি চালু ওয়াক্ত সময়মতো লগ করেছেন! লাইভ HP পয়েন্ট বাড়ছে।'
+                    : `চালু ওয়াক্ত সময়মতো (জামাত বা একাকী) লগ করলে প্রতি ৫ সেকেন্ডে +${hpConfig.liveBonusPer5s} HP বোনাস পাবেন।`}
+              </div>
+              {hpTickerStatus === 'penalty' && (
+                <button
+                  type="button"
+                  onClick={() => { setHpModalOpen(false); setSalatPendingModalOpen(true); }}
+                  style={{ marginTop: 8, border: 'none', background: '#DC2626', color: '#fff', borderRadius: 8, padding: '5px 12px', fontSize: 12, fontWeight: 700, cursor: 'pointer' }}
+                >
+                  Log Pending Salat Now
+                </button>
+              )}
+            </div>
+
+            {/* Rank & Progress (Clickable) */}
+            <button
+              type="button"
+              onClick={() => setRanksGuideOpen(true)}
+              style={{ width: '100%', textAlign: 'left', background: '#F8FAFC', border: '1px solid #E2E8F0', borderRadius: 12, padding: 12, marginBottom: 12, fontSize: 12, cursor: 'pointer' }}
+            >
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
+                <span style={{ fontWeight: 800, color: '#0F172A' }}>
+                  {rankInfo.cur.icon} Lv.{rankInfo.cur.lv} {rankInfo.cur.name} <span style={{ color: '#64748B', fontWeight: 600 }}>({rankInfo.cur.bn})</span>
+                </span>
+                <span style={{ fontSize: 11, fontWeight: 700, color: '#059669' }}>
+                  All Ranks →
+                </span>
+              </div>
+              <div style={{ height: 8, background: '#E2E8F0', borderRadius: 999, overflow: 'hidden', marginBottom: 4 }}>
+                <div style={{ width: `${rankInfo.pct}%`, height: '100%', background: 'linear-gradient(90deg, #10B981, #059669)', borderRadius: 999, transition: 'width 0.4s ease' }} />
+              </div>
+              <div style={{ fontSize: 11, color: '#64748B' }}>
+                {rankInfo.next
+                  ? `আর মাত্র ${(rankInfo.next.min - hpCoins).toLocaleString()} HP বাকি ${rankInfo.next.icon} ${rankInfo.next.name} হতে!`
+                  : '✨ সর্বোচ্চ Rank অর্জিত হয়েছে!'}
+              </div>
+            </button>
+
+            {/* Achievements (32 Monthly, Dynamic & Clickable) */}
+            {(() => {
+              const mStats = { jamat: 0, total: 0, perfectDays: 0, byWaqt: { fajr: 0, dhuhr: 0, asr: 0, maghrib: 0, isha: 0 } };
+              Object.entries(salatHistory || {}).forEach(([dKey, dayObj]) => {
+                if (!dKey.startsWith(curMonthKey) || !dayObj) return;
+                let dayDone = 0;
+                PRAYERS_META.forEach((p) => {
+                  const st = getStatus(dayObj[p.id]);
+                  if (st === 'jamat' || st === 'alone' || dayObj[p.id]?.isQazaRecovered) {
+                    dayDone += 1;
+                    mStats.total += 1;
+                    if (mStats.byWaqt[p.id] !== undefined) mStats.byWaqt[p.id] += 1;
+                  }
+                  if (st === 'jamat') mStats.jamat += 1;
+                });
+                if (dayDone >= 5) mStats.perfectDays += 1;
+              });
+
+              const achs = [
+                ...[1, 5, 10, 20, 35, 50, 75, 100].map((n) => ({
+                  icon: '🕌', title: `Jamat ${n}`,
+                  desc: `এই মাসে ${n} ওয়াক্ত জামাতে পড়ুন (${mStats.jamat}/${n})`,
+                  ok: mStats.jamat >= n,
+                })),
+                ...[5, 15, 30, 50, 75, 100, 125, 150].map((n) => ({
+                  icon: '📿', title: `Salat ${n}`,
+                  desc: `এই মাসে মোট ${n} ওয়াক্ত সালাত পড়ুন (${mStats.total}/${n})`,
+                  ok: mStats.total >= n,
+                })),
+                ...[1, 3, 7, 15, 25].map((n) => ({
+                  icon: '🌟', title: `${n} Perfect Day${n > 1 ? 's' : ''}`,
+                  desc: `এই মাসে ${n} দিন ৫ ওয়াক্ত পূর্ণ করুন (${mStats.perfectDays}/${n})`,
+                  ok: mStats.perfectDays >= n,
+                })),
+                ...[
+                  ['fajr', '🌅', 'Fajr Master'],
+                  ['dhuhr', '☀️', 'Zuhr Regular'],
+                  ['asr', '🌤️', 'Asr Guardian'],
+                  ['maghrib', '🌇', 'Maghrib Devoted'],
+                  ['isha', '🌙', 'Isha Watch'],
+                ].map(([id, icon, title]) => ({
+                  icon, title,
+                  desc: `এই মাসে ১০+ ওয়াক্ত ${id.toUpperCase()} পড়ুন (${mStats.byWaqt[id]}/10)`,
+                  ok: mStats.byWaqt[id] >= 10,
+                })),
+                ...[3, 7, 14].map((n) => ({
+                  icon: '🔥', title: `${n}-Day Streak`,
+                  desc: `টানা ${n} দিন ৫ ওয়াক্ত সালাত পড়ুন (${salatStreaks?.grandStreak || 0}/${n})`,
+                  ok: (salatStreaks?.grandStreak || 0) >= n,
+                })),
+                ...[10000, 35000, 75000].map((n) => ({
+                  icon: '💎', title: `${n / 1000}k HP`,
+                  desc: `${n.toLocaleString()}+ HP পয়েন্ট অর্জন করুন (${hpCoins.toLocaleString()}/${n.toLocaleString()})`,
+                  ok: hpCoins >= n,
+                })),
+              ];
+
+              return (
+                <>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
+                    <span style={{ fontWeight: 800, fontSize: 13, color: '#0F172A' }}>🏆 Monthly Achievements ({curMonthKey})</span>
+                    <span style={{ fontSize: 11, fontWeight: 700, color: '#059669' }}>{claimedAchs.length}/{achs.length}</span>
+                  </div>
+                  <div style={{
+                    padding: '6px 10px',
+                    borderRadius: 10,
+                    marginBottom: 8,
+                    fontSize: 11,
+                    fontWeight: 700,
+                    background: claimedAchs.length >= 26 ? '#ECFDF5' : '#FEF2F2',
+                    border: `1px solid ${claimedAchs.length >= 26 ? '#A7F3D0' : '#FECACA'}`,
+                    color: claimedAchs.length >= 26 ? '#065F46' : '#991B1B',
+                  }}>
+                    {claimedAchs.length >= 26
+                      ? '🎉 মাশাআল্লাহ! ২৬+ Achievement পূর্ণ হয়েছে — মাস শেষে +৫০% HP বোনাস পাবেন!'
+                      : `⚠️ মাস শেষে ৫০% HP কাটা এড়াতে (এবং +৫০% বোনাস পেতে) কমপক্ষে ২৬টি Achievement পূর্ণ করুন! (আর বাকি: ${26 - claimedAchs.length}টি)`}
+                  </div>
+                  {lockedAchInfo && (
+                    <div style={{ background: '#F1F5F9', border: '1px solid #CBD5E1', borderRadius: 10, padding: '7px 10px', marginBottom: 8, fontSize: 11.5, color: '#334155', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+                      <span>🔒 <b>{lockedAchInfo.title}:</b> {lockedAchInfo.desc}</span>
+                      <button type="button" onClick={() => setLockedAchInfo(null)} style={{ border: 'none', background: 'transparent', fontWeight: 800, cursor: 'pointer', color: '#64748B' }}>✕</button>
+                    </div>
+                  )}
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(125px, 1fr))', gap: 6, marginBottom: 12, maxHeight: 190, overflowY: 'auto', paddingRight: 2 }}>
+                    {achs.map((a) => {
+                      const isClaimed = claimedAchs.includes(a.title);
+                      const canClaim = a.ok && !isClaimed;
+                      return (
+                        <button
+                          key={a.title}
+                          type="button"
+                          onClick={() => {
+                            if (canClaim) {
+                              setLockedAchInfo(null);
+                              const nextClaimed = [...claimedAchs, a.title];
+                              setClaimedAchs(nextClaimed);
+                              try { localStorage.setItem(lsKey(`islamic_claimed_achs_${curMonthKey}`), JSON.stringify(nextClaimed)); } catch {}
+                              const ts = Date.now();
+                              hpUpdatedAtRef.current = ts;
+                              setHpCoins((prev) => {
+                                const nextHp = prev + 250;
+                                try {
+                                  localStorage.setItem(lsKey('islamic_hp_coins'), String(nextHp));
+                                  localStorage.setItem(lsKey('islamic_hp_updated_at'), String(ts));
+                                } catch {}
+                                syncToCloud({ hpCoins: nextHp, hpUpdatedAt: ts, [`claimedAchs_${curMonthKey}`]: nextClaimed });
+                                return nextHp;
+                              });
+                              try { playTone('success'); } catch {}
+                              setCelebration({
+                                icon: a.icon,
+                                title: `🎁 ${a.title} Claimed! (+250 HP)`,
+                                subtitle: a.desc,
+                              });
+                            } else if (isClaimed) {
+                              setLockedAchInfo(null);
+                              try { playTone('click'); } catch {}
+                              setCelebration({
+                                icon: a.icon,
+                                title: `✔ ${a.title} (Claimed)`,
+                                subtitle: a.desc,
+                              });
+                            } else {
+                              try { playTone('click'); } catch {}
+                              setLockedAchInfo({ title: a.title, desc: a.desc });
+                            }
+                          }}
+                          style={{
+                            padding: '6px 8px',
+                            borderRadius: 10,
+                            fontSize: 11,
+                            fontWeight: 700,
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'space-between',
+                            gap: 4,
+                            background: canClaim ? '#FEF3C7' : isClaimed ? '#ECFDF5' : '#F1F5F9',
+                            border: canClaim ? '1.5px solid #F59E0B' : `1px solid ${isClaimed ? '#A7F3D0' : '#E2E8F0'}`,
+                            color: canClaim ? '#92400E' : isClaimed ? '#065F46' : '#94A3B8',
+                            opacity: a.ok ? 1 : 0.72,
+                            cursor: 'pointer',
+                            textAlign: 'left',
+                          }}
+                        >
+                          <span>{a.icon} {a.title}</span>
+                          <span style={{ fontSize: 10 }}>{canClaim ? '🎁' : isClaimed ? '✔' : '🔒'}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </>
+              );
+            })()}
+
+            {/* Full Guide */}
+            <div style={{ fontWeight: 800, fontSize: 13, marginBottom: 6, color: '#0F172A' }}>📘 HP Coins Guide</div>
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr auto', gap: '4px 12px', fontSize: 12, background: '#F8FAFC', padding: 10, borderRadius: 12, marginBottom: 12 }}>
+              <span>🕌 জামাতে সালাত</span><strong style={{ color: '#059669' }}>+{hpConfig.jamatPoints.toLocaleString()} HP</strong>
+              <span>🧎 একাকী সালাত</span><strong style={{ color: '#059669' }}>+{hpConfig.ekakiPoints.toLocaleString()} HP</strong>
+              <span>⏰ On-Time ওয়াক্ত বোনাস</span><strong style={{ color: '#059669' }}>+{hpConfig.onTimeBonus.toLocaleString()} HP</strong>
+              <span>🔄 কাজা সালাত</span><strong style={{ color: '#D97706' }}>+{hpConfig.kazaPoints.toLocaleString()} HP</strong>
+              <span>❌ মিসড সালাত</span><strong style={{ color: '#DC2626' }}>{hpConfig.missedPenalty.toLocaleString()} HP</strong>
+              <span>⚡ Active On-Time Ticker</span><strong style={{ color: '#059669' }}>+{hpConfig.liveBonusPer5s} / 5s</strong>
+              <span>⚠️ আগের ওয়াক্ত লগ না করলে</span><strong style={{ color: '#DC2626' }}>-{hpConfig.livePenaltyPer5s} / 5s প্রতিটি</strong>
+            </div>
+
+            {/* Tips & Tricks */}
+            <div style={{ fontWeight: 800, fontSize: 13, marginBottom: 6, color: '#0F172A' }}>💡 Tips & Tricks</div>
+            <ul style={{ margin: '0 0 12px 18px', padding: 0, fontSize: 12, color: '#475569', lineHeight: 1.55 }}>
+              <li><b>জামাতে</b> নামাজ পড়ে চালু ওয়াক্তে লগ করলে <b>+{(hpConfig.jamatPoints + hpConfig.onTimeBonus).toLocaleString()} HP</b> + <b>+{hpConfig.liveBonusPer5s}/5s</b> পাবেন।</li>
+              <li>পেন্ডিং ওয়াক্ত দেখা দিলে সাথে সাথে লগ করুন, তাহলে <b>-{hpConfig.livePenaltyPer5s}/5s</b> কাটা বন্ধ হবে।</li>
+              <li>অ্যাপ বন্ধ বা ব্যাকগ্রাউন্ডে থাকলেও সময়ের সাথে HP (রাত ১২:০০টা পর্যন্ত) হিসাব হবে।</li>
+            </ul>
+
+            {/* Motivation */}
+            <div style={{ background: 'linear-gradient(135deg, #ECFDF5, #F0FDF4)', border: '1px solid #A7F3D0', borderRadius: 12, padding: 10, fontSize: 12, color: '#065F46', fontStyle: 'italic' }}>
+              &ldquo;নিশ্চয়ই মুমিনদের ওপর নামাজ নির্ধারিত সময়ে ফরজ করা হয়েছে।&rdquo; — <b>Quran 4:103</b>
+            </div>
+          </div>
+        </div>
+      )}
 
       <div style={{ maxWidth: 1060, margin: '0 auto', padding: '14px' }}>
         <div className="row g-3">
@@ -1761,7 +2560,70 @@ export default function IslamicPage({ currentUser, onBack }) {
           return isDuaWindow ? (
             <div style={{ background: 'linear-gradient(135deg, #FEF3C7 0%, #FDE68A 100%)', border: '2px solid #F59E0B', borderRadius: 16, padding: '12px 16px', marginBottom: 14, boxShadow: '0 4px 20px rgba(245,158,11,0.25)', animation: 'pulse 2s infinite' }}>
               <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 6 }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
+          <style>{`
+            @keyframes hpFloatUp {
+              0%, 100% { transform: translateY(0px) scale(1); box-shadow: 0 2px 6px rgba(5,150,105,0.25); }
+              50% { transform: translateY(-2.5px) scale(1.06); box-shadow: 0 4px 10px rgba(5,150,105,0.45); }
+            }
+            @keyframes hpPulseWarn {
+              0%, 100% { transform: scale(1); box-shadow: 0 2px 6px rgba(220,38,38,0.25); }
+              50% { transform: scale(1.08); box-shadow: 0 4px 10px rgba(220,38,38,0.5); }
+            }
+          `}</style>
+          <button
+            type="button"
+            onClick={() => setHpModalOpen(true)}
+            style={{
+              position: 'relative',
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: 5,
+              padding: '5px 10px',
+              borderRadius: 999,
+              background: hpTickerStatus === 'penalty' ? '#FEF2F2' : hpTickerStatus === 'bonus' ? '#ECFDF5' : '#F8FAFC',
+              border: `1px solid ${hpTickerStatus === 'penalty' ? '#FECACA' : hpTickerStatus === 'bonus' ? '#A7F3D0' : '#E2E8F0'}`,
+              fontSize: 12,
+              fontWeight: 800,
+              color: hpTickerStatus === 'penalty' ? '#DC2626' : '#065F46',
+              cursor: 'pointer',
+              whiteSpace: 'nowrap',
+              flexShrink: 0,
+              fontVariantNumeric: 'tabular-nums',
+            }}
+            title="Click for HP Coins Guide & Live Status"
+          >
+            <span>🪙 {hpCoins.toLocaleString()}</span>
+            {hpTickerStatus === 'bonus' && <span style={{ fontSize: 10, color: '#059669' }}>▲</span>}
+            {hpTickerStatus === 'penalty' && <span style={{ fontSize: 10, color: '#DC2626' }}>▼</span>}
+            {(hpDeltaBadge || hpTickerStatus !== 'idle') && (
+              <span
+                style={{
+                  position: 'absolute',
+                  bottom: -10,
+                  right: 6,
+                  fontSize: 9.5,
+                  fontWeight: 800,
+                  padding: '0 5px',
+                  borderRadius: 999,
+                  background: (hpDeltaBadge ? hpDeltaBadge.val >= 0 : hpTickerStatus === 'bonus') ? '#059669' : '#DC2626',
+                  color: '#fff',
+                  lineHeight: '14px',
+                  boxShadow: '0 2px 6px rgba(0,0,0,0.12)',
+                  pointerEvents: 'none',
+                  animation: (hpDeltaBadge ? hpDeltaBadge.val >= 0 : hpTickerStatus === 'bonus')
+                    ? 'hpFloatUp 1.8s ease-in-out infinite'
+                    : 'hpPulseWarn 1.4s ease-in-out infinite',
+                }}
+              >
+                {hpDeltaBadge
+                  ? (hpDeltaBadge.val >= 0 ? `+${hpDeltaBadge.val}` : hpDeltaBadge.val)
+                  : hpTickerStatus === 'bonus'
+                    ? '+10/5s'
+                    : `-${5 * activePendingWaqts.length}/5s`}
+              </span>
+            )}
+          </button>
                   <span style={{ fontSize: 20 }}>🤲</span>
                   <div>
                     <span style={{ fontWeight: 800, fontSize: 13.5, color: '#92400E' }}>জুমু'আর বিশেষ দোয়া কবুলের মুহূর্ত (আসর - মাগরিব)</span>
@@ -2979,7 +3841,70 @@ export default function IslamicPage({ currentUser, onBack }) {
         <div onClick={() => setShowSettings(false)} style={{ position: 'fixed', inset: 0, background: 'rgba(15,23,42,0.5)', zIndex: 1000, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16 }}>
           <div onClick={e => e.stopPropagation()} style={{ width: '100%', maxWidth: 420, maxHeight: '90dvh', overflowY: 'auto', background: '#fff', borderRadius: 20, padding: 20, boxShadow: '0 20px 40px rgba(0,0,0,0.2)' }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16, borderBottom: '1px solid #E2E8F0', paddingBottom: 10 }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
+          <style>{`
+            @keyframes hpFloatUp {
+              0%, 100% { transform: translateY(0px) scale(1); box-shadow: 0 2px 6px rgba(5,150,105,0.25); }
+              50% { transform: translateY(-2.5px) scale(1.06); box-shadow: 0 4px 10px rgba(5,150,105,0.45); }
+            }
+            @keyframes hpPulseWarn {
+              0%, 100% { transform: scale(1); box-shadow: 0 2px 6px rgba(220,38,38,0.25); }
+              50% { transform: scale(1.08); box-shadow: 0 4px 10px rgba(220,38,38,0.5); }
+            }
+          `}</style>
+          <button
+            type="button"
+            onClick={() => setHpModalOpen(true)}
+            style={{
+              position: 'relative',
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: 5,
+              padding: '5px 10px',
+              borderRadius: 999,
+              background: hpTickerStatus === 'penalty' ? '#FEF2F2' : hpTickerStatus === 'bonus' ? '#ECFDF5' : '#F8FAFC',
+              border: `1px solid ${hpTickerStatus === 'penalty' ? '#FECACA' : hpTickerStatus === 'bonus' ? '#A7F3D0' : '#E2E8F0'}`,
+              fontSize: 12,
+              fontWeight: 800,
+              color: hpTickerStatus === 'penalty' ? '#DC2626' : '#065F46',
+              cursor: 'pointer',
+              whiteSpace: 'nowrap',
+              flexShrink: 0,
+              fontVariantNumeric: 'tabular-nums',
+            }}
+            title="Click for HP Coins Guide & Live Status"
+          >
+            <span>🪙 {hpCoins.toLocaleString()}</span>
+            {hpTickerStatus === 'bonus' && <span style={{ fontSize: 10, color: '#059669' }}>▲</span>}
+            {hpTickerStatus === 'penalty' && <span style={{ fontSize: 10, color: '#DC2626' }}>▼</span>}
+            {(hpDeltaBadge || hpTickerStatus !== 'idle') && (
+              <span
+                style={{
+                  position: 'absolute',
+                  bottom: -10,
+                  right: 6,
+                  fontSize: 9.5,
+                  fontWeight: 800,
+                  padding: '0 5px',
+                  borderRadius: 999,
+                  background: (hpDeltaBadge ? hpDeltaBadge.val >= 0 : hpTickerStatus === 'bonus') ? '#059669' : '#DC2626',
+                  color: '#fff',
+                  lineHeight: '14px',
+                  boxShadow: '0 2px 6px rgba(0,0,0,0.12)',
+                  pointerEvents: 'none',
+                  animation: (hpDeltaBadge ? hpDeltaBadge.val >= 0 : hpTickerStatus === 'bonus')
+                    ? 'hpFloatUp 1.8s ease-in-out infinite'
+                    : 'hpPulseWarn 1.4s ease-in-out infinite',
+                }}
+              >
+                {hpDeltaBadge
+                  ? (hpDeltaBadge.val >= 0 ? `+${hpDeltaBadge.val}` : hpDeltaBadge.val)
+                  : hpTickerStatus === 'bonus'
+                    ? '+10/5s'
+                    : `-${5 * activePendingWaqts.length}/5s`}
+              </span>
+            )}
+          </button>
                 <i className="bi bi-gear-fill" style={{ fontSize: 18, color: '#059669' }} />
                 <h6 style={{ margin: 0, fontWeight: 800, fontSize: 16, color: '#065F46' }}>ইসলামিক পেজ সেটিংস</h6>
               </div>
@@ -3117,7 +4042,70 @@ export default function IslamicPage({ currentUser, onBack }) {
         <div onClick={() => setShowAddDua(false)} style={{ position: 'fixed', inset: 0, background: 'rgba(15,23,42,0.5)', zIndex: 1000, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16 }}>
           <form onClick={e => e.stopPropagation()} onSubmit={handleSaveCustomDua} style={{ width: '100%', maxWidth: 420, background: '#fff', borderRadius: 20, padding: 20, boxShadow: '0 20px 40px rgba(0,0,0,0.2)' }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 14, borderBottom: '1px solid #E2E8F0', paddingBottom: 10 }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
+          <style>{`
+            @keyframes hpFloatUp {
+              0%, 100% { transform: translateY(0px) scale(1); box-shadow: 0 2px 6px rgba(5,150,105,0.25); }
+              50% { transform: translateY(-2.5px) scale(1.06); box-shadow: 0 4px 10px rgba(5,150,105,0.45); }
+            }
+            @keyframes hpPulseWarn {
+              0%, 100% { transform: scale(1); box-shadow: 0 2px 6px rgba(220,38,38,0.25); }
+              50% { transform: scale(1.08); box-shadow: 0 4px 10px rgba(220,38,38,0.5); }
+            }
+          `}</style>
+          <button
+            type="button"
+            onClick={() => setHpModalOpen(true)}
+            style={{
+              position: 'relative',
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: 5,
+              padding: '5px 10px',
+              borderRadius: 999,
+              background: hpTickerStatus === 'penalty' ? '#FEF2F2' : hpTickerStatus === 'bonus' ? '#ECFDF5' : '#F8FAFC',
+              border: `1px solid ${hpTickerStatus === 'penalty' ? '#FECACA' : hpTickerStatus === 'bonus' ? '#A7F3D0' : '#E2E8F0'}`,
+              fontSize: 12,
+              fontWeight: 800,
+              color: hpTickerStatus === 'penalty' ? '#DC2626' : '#065F46',
+              cursor: 'pointer',
+              whiteSpace: 'nowrap',
+              flexShrink: 0,
+              fontVariantNumeric: 'tabular-nums',
+            }}
+            title="Click for HP Coins Guide & Live Status"
+          >
+            <span>🪙 {hpCoins.toLocaleString()}</span>
+            {hpTickerStatus === 'bonus' && <span style={{ fontSize: 10, color: '#059669' }}>▲</span>}
+            {hpTickerStatus === 'penalty' && <span style={{ fontSize: 10, color: '#DC2626' }}>▼</span>}
+            {(hpDeltaBadge || hpTickerStatus !== 'idle') && (
+              <span
+                style={{
+                  position: 'absolute',
+                  bottom: -10,
+                  right: 6,
+                  fontSize: 9.5,
+                  fontWeight: 800,
+                  padding: '0 5px',
+                  borderRadius: 999,
+                  background: (hpDeltaBadge ? hpDeltaBadge.val >= 0 : hpTickerStatus === 'bonus') ? '#059669' : '#DC2626',
+                  color: '#fff',
+                  lineHeight: '14px',
+                  boxShadow: '0 2px 6px rgba(0,0,0,0.12)',
+                  pointerEvents: 'none',
+                  animation: (hpDeltaBadge ? hpDeltaBadge.val >= 0 : hpTickerStatus === 'bonus')
+                    ? 'hpFloatUp 1.8s ease-in-out infinite'
+                    : 'hpPulseWarn 1.4s ease-in-out infinite',
+                }}
+              >
+                {hpDeltaBadge
+                  ? (hpDeltaBadge.val >= 0 ? `+${hpDeltaBadge.val}` : hpDeltaBadge.val)
+                  : hpTickerStatus === 'bonus'
+                    ? '+10/5s'
+                    : `-${5 * activePendingWaqts.length}/5s`}
+              </span>
+            )}
+          </button>
                 <i className="bi bi-plus-circle-fill" style={{ fontSize: 18, color: '#059669' }} />
                 <h6 style={{ margin: 0, fontWeight: 800, fontSize: 16, color: '#065F46' }}>নতুন দোয়া যোগ করুন</h6>
               </div>

@@ -7,6 +7,8 @@ import {
   deleteDoc,
   doc,
   getDoc,
+  getDocs,
+  writeBatch,
   onSnapshot,
   query,
   orderBy,
@@ -104,6 +106,13 @@ export default function PasswordVaultPage({ currentUser, onBack }) {
   const [customCategory, setCustomCategory] = useState('');
   const [isSaving, setIsSaving] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState(null);
+  const [forgotMode, setForgotMode] = useState(false);
+  const [resetConfirmText, setResetConfirmText] = useState('');
+  const [isResetting, setIsResetting] = useState(false);
+  const [isChangeMasterOpen, setIsChangeMasterOpen] = useState(false);
+  const [changeMasterForm, setChangeMasterForm] = useState({ current: '', next: '', confirm: '' });
+  const [changeMasterErr, setChangeMasterErr] = useState('');
+  const [isChangingMaster, setIsChangingMaster] = useState(false);
   const [formData, setFormData] = useState({
     title: '',
     username: '',
@@ -485,6 +494,70 @@ export default function PasswordVaultPage({ currentUser, onBack }) {
           >
             {verifier ? '🔓 Unlock Vault' : '✅ Set Master Password & Unlock'}
           </button>
+          {verifier && !forgotMode && (
+            <div className="text-center mt-2">
+              <button
+                type="button"
+                onClick={() => { setForgotMode(true); setAuthError(''); setResetConfirmText(''); }}
+                className="btn btn-link btn-sm text-muted text-decoration-none p-0"
+              >
+                Forgot Master Password?
+              </button>
+            </div>
+          )}
+          {verifier && forgotMode && (
+            <div className="mt-3 p-3 rounded-3 border border-danger-subtle bg-danger-subtle bg-opacity-10">
+              <div className="fw-bold text-danger small mb-1">⚠️ Reset Vault (Zero-Knowledge)</div>
+              <p className="text-muted mb-2" style={{ fontSize: '0.78rem' }}>
+                Your Master Password cannot be recovered. Resetting will permanently delete all saved passwords so you can set a new Master Password.
+              </p>
+              <input
+                type="text"
+                className="form-control form-control-sm mb-2"
+                placeholder='Type "RESET" to confirm'
+                value={resetConfirmText}
+                onChange={(e) => setResetConfirmText(e.target.value)}
+              />
+              <div className="d-flex gap-2">
+                <button
+                  type="button"
+                  onClick={() => setForgotMode(false)}
+                  className="btn btn-sm btn-light border flex-grow-1"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  disabled={resetConfirmText !== 'RESET' || isResetting}
+                  onClick={async () => {
+                    setIsResetting(true);
+                    try {
+                      const snap = await getDocs(collection(db, 'users', currentUser.uid, 'passwords'));
+                      const batch = writeBatch(db);
+                      snap.docs.forEach((d) => batch.delete(d.ref));
+                      batch.update(doc(db, 'users', currentUser.uid), { vaultVerifier: null });
+                      await batch.commit();
+                      clearSavedSession();
+                      setVerifier(null);
+                      setItems([]);
+                      setDecryptedMap({});
+                      setMasterPass('');
+                      setConfirmPass('');
+                      setForgotMode(false);
+                      setAuthError('');
+                    } catch {
+                      setAuthError('Failed to reset vault');
+                    } finally {
+                      setIsResetting(false);
+                    }
+                  }}
+                  className="btn btn-sm btn-danger flex-grow-1 fw-semibold"
+                >
+                  {isResetting ? 'Resetting...' : 'Reset Vault'}
+                </button>
+              </div>
+            </div>
+          )}
         </motion.form>
       </div>
     );
@@ -524,6 +597,16 @@ export default function PasswordVaultPage({ currentUser, onBack }) {
             </div>
             <div className="d-flex gap-2 flex-wrap">
               <button onClick={() => switchView('generator')} className="btn btn-sm btn-light border">⚡ Generator</button>
+              <button
+                onClick={() => {
+                  setChangeMasterForm({ current: '', next: '', confirm: '' });
+                  setChangeMasterErr('');
+                  setIsChangeMasterOpen(true);
+                }}
+                className="btn btn-sm btn-light border"
+              >
+                ⚙️ Settings
+              </button>
               <button onClick={() => { clearSavedSession(); setUnlocked(false); setMasterPass(''); }} className="btn btn-sm btn-light border">🔒 Lock</button>
               <button onClick={() => setShowTrash(!showTrash)} className="btn btn-sm btn-light border">🗑️ ({trashedItems.length})</button>
               <button
@@ -683,6 +766,97 @@ export default function PasswordVaultPage({ currentUser, onBack }) {
               </button>
             </div>
           </div>
+        </div>
+      )}
+
+      {isChangeMasterOpen && (
+        <div
+          style={{ position: 'fixed', inset: 0, zIndex: 1050, background: 'rgba(15,23,42,0.5)', backdropFilter: 'blur(4px)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '1rem' }}
+          onClick={() => setIsChangeMasterOpen(false)}
+        >
+          <form
+            className="bg-white rounded-4 p-4 shadow"
+            style={{ maxWidth: '400px', width: '100%' }}
+            onClick={(e) => e.stopPropagation()}
+            onSubmit={async (e) => {
+              e.preventDefault();
+              setChangeMasterErr('');
+              const { current, next, confirm } = changeMasterForm;
+              if (current !== masterPass) return setChangeMasterErr('Current Master Password is incorrect');
+              if (next.length < 8) return setChangeMasterErr('New password must be at least 8 characters');
+              if (next !== confirm) return setChangeMasterErr('New passwords do not match');
+              if (next === current) return setChangeMasterErr('New password must be different from current');
+
+              setIsChangingMaster(true);
+              try {
+                const newVerifier = await encryptText('VAULT_OK', next, currentUser.uid);
+                const batch = writeBatch(db);
+                for (const item of items) {
+                  const plain = decryptedMap[item.id] ?? (await decryptText(item.ct, item.iv, current, currentUser.uid));
+                  const { ct, iv } = await encryptText(plain, next, currentUser.uid);
+                  batch.update(doc(db, 'users', currentUser.uid, 'passwords', item.id), { ct, iv });
+                }
+                batch.update(doc(db, 'users', currentUser.uid), { vaultVerifier: newVerifier });
+                await batch.commit();
+
+                setVerifier(newVerifier);
+                setMasterPass(next);
+                sessionStorage.setItem(`pv_sess_${currentUser.uid}`, next);
+                const remRaw = localStorage.getItem(`pv_rem_${currentUser.uid}`);
+                if (remRaw) {
+                  try {
+                    const parsed = JSON.parse(remRaw);
+                    localStorage.setItem(`pv_rem_${currentUser.uid}`, JSON.stringify({ p: next, exp: parsed.exp || Date.now() + 86400000 }));
+                  } catch { /* ignore */ }
+                }
+                setIsChangeMasterOpen(false);
+                showToast('Master Password updated 🔑');
+              } catch {
+                setChangeMasterErr('Failed to update Master Password');
+              } finally {
+                setIsChangingMaster(false);
+              }
+            }}
+          >
+            <h6 className="fw-bold mb-1">⚙️ Vault Settings</h6>
+            <p className="text-muted small mb-3">Change your Master Password. All saved passwords will be re-encrypted.</p>
+            <input
+              type="password"
+              className="form-control form-control-sm mb-2"
+              placeholder="Current Master Password"
+              value={changeMasterForm.current}
+              onChange={(e) => setChangeMasterForm({ ...changeMasterForm, current: e.target.value })}
+              required
+            />
+            <input
+              type="password"
+              className="form-control form-control-sm mb-2"
+              placeholder="New Master Password (min 8 chars)"
+              value={changeMasterForm.next}
+              onChange={(e) => setChangeMasterForm({ ...changeMasterForm, next: e.target.value })}
+              required
+            />
+            <input
+              type="password"
+              className="form-control form-control-sm mb-2"
+              placeholder="Confirm New Master Password"
+              value={changeMasterForm.confirm}
+              onChange={(e) => setChangeMasterForm({ ...changeMasterForm, confirm: e.target.value })}
+              required
+            />
+            {changeMasterErr && <div className="text-danger small fw-semibold mb-2">{changeMasterErr}</div>}
+            <div className="d-flex justify-content-end gap-2 mt-3">
+              <button type="button" onClick={() => setIsChangeMasterOpen(false)} className="btn btn-sm btn-light border">Cancel</button>
+              <button
+                type="submit"
+                disabled={isChangingMaster}
+                className="btn btn-sm text-white fw-semibold"
+                style={{ background: 'linear-gradient(135deg, #6366f1, #06b6d4)', border: 'none' }}
+              >
+                {isChangingMaster ? 'Updating...' : 'Update Master Password'}
+              </button>
+            </div>
+          </form>
         </div>
       )}
     </div>

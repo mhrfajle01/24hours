@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { addDoc, collection, deleteDoc, doc, getDoc, getDocs, limit, query, runTransaction, serverTimestamp, updateDoc, where } from 'firebase/firestore';
+import { addDoc, collection, deleteDoc, doc, getDoc, getDocs, limit, query, runTransaction, serverTimestamp, setDoc, updateDoc, where } from 'firebase/firestore';
 import { db } from '../firebase/firebase';
 import { getStreakDays } from '../hooks/useStreaks';
 import CustomFeatureManager from '../components/CustomFeatureManager';
@@ -43,6 +43,26 @@ export default function AdminPage({
   const [userJournals, setUserJournals] = useState([]);
   const [journalsLoading, setJournalsLoading] = useState(false);
   const [userStreaks, setUserStreaks] = useState([]);
+  const DEFAULT_HP_CFG = {
+    enabled: true,
+    jamatPoints: 1000,
+    ekakiPoints: 500,
+    onTimeBonus: 500,
+    kazaPoints: 200,
+    missedPenalty: -2000,
+    liveBonusPer5s: 10,
+    livePenaltyPer5s: 5,
+  };
+  const [hpConfig, setHpConfig] = useState(DEFAULT_HP_CFG);
+  const [hpSaving, setHpSaving] = useState(false);
+
+  useEffect(() => {
+    getDoc(doc(db, 'appConfig', 'hpCoins'))
+      .then((snap) => {
+        if (snap.exists()) setHpConfig((prev) => ({ ...prev, ...snap.data() }));
+      })
+      .catch(() => {});
+  }, []);
   const [streaksLoading, setStreaksLoading] = useState(false);
   const [expandedJournal, setExpandedJournal] = useState(null);
   const [expandedStreak, setExpandedStreak] = useState(null);
@@ -1147,6 +1167,71 @@ export default function AdminPage({
             </div>
           </section>
         )}
+
+          <section className="admin-section-card">
+            <div className="admin-section-heading">
+              <div>
+                <small>ISLAMIC HUB</small>
+                <h2>🪙 HP Coins Settings</h2>
+              </div>
+              <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 13, fontWeight: 700, cursor: 'pointer' }}>
+                <input
+                  type="checkbox"
+                  checked={!!hpConfig.enabled}
+                  onChange={(e) => setHpConfig((p) => ({ ...p, enabled: e.target.checked }))}
+                />
+                Enabled
+              </label>
+            </div>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: 10, marginTop: 10 }}>
+              {[
+                ['jamatPoints', 'Jamat (+HP)'],
+                ['ekakiPoints', 'Ekaki (+HP)'],
+                ['onTimeBonus', 'On-Time Bonus (+HP)'],
+                ['kazaPoints', 'Kaza (+HP)'],
+                ['missedPenalty', 'Missed (-HP)'],
+                ['liveBonusPer5s', 'Live Bonus (+/5s)'],
+                ['livePenaltyPer5s', 'Late Penalty (-/5s)'],
+              ].map(([key, label]) => (
+                <label key={key} style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12, fontWeight: 600 }}>
+                  <span>{label}</span>
+                  <input
+                    type="number"
+                    className="form-control form-control-sm"
+                    value={hpConfig[key]}
+                    onChange={(e) => setHpConfig((p) => ({ ...p, [key]: Number(e.target.value) || 0 }))}
+                  />
+                </label>
+              ))}
+            </div>
+            <div style={{ display: 'flex', gap: 8, marginTop: 12, flexWrap: 'wrap' }}>
+              <button
+                type="button"
+                disabled={hpSaving}
+                className="btn btn-sm btn-success fw-bold"
+                onClick={async () => {
+                  setHpSaving(true);
+                  try {
+                    await setDoc(doc(db, 'appConfig', 'hpCoins'), { ...hpConfig, updatedAt: serverTimestamp() }, { merge: true });
+                    setNotice('HP Coins settings saved!');
+                  } catch {
+                    setNotice('Failed to save HP Coins settings');
+                  } finally {
+                    setHpSaving(false);
+                  }
+                }}
+              >
+                {hpSaving ? 'Saving...' : 'Save HP Settings'}
+              </button>
+              <button
+                type="button"
+                className="btn btn-sm btn-outline-secondary"
+                onClick={() => setHpConfig(DEFAULT_HP_CFG)}
+              >
+                Reset Defaults
+              </button>
+            </div>
+          </section>
 
         {adminTab === 'creator' && (
           <section className="admin-section-card">
