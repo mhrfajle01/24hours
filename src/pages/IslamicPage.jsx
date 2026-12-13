@@ -427,7 +427,10 @@ export default function IslamicPage({ currentUser, onBack }) {
         setHpConfig(nextCfg);
         try { localStorage.setItem('islamic_hp_config', JSON.stringify(nextCfg)); } catch {}
       }
-    }, () => {});
+      islamicHydratedRef.current = true;
+    }, () => {
+      islamicHydratedRef.current = true;
+    });
     return () => unsub();
   }, []);
 
@@ -443,6 +446,7 @@ export default function IslamicPage({ currentUser, onBack }) {
   const hpUpdatedAtRef = React.useRef(
     (() => { try { return parseInt(localStorage.getItem(lsKey('islamic_hp_updated_at')) || '0', 10) || 0; } catch { return 0; } })()
   );
+  const islamicHydratedRef = React.useRef(false);
 
   // Daily Amol Tracker: { [todayKey]: { tahajjud, duha, quran, morningAzkar, eveningAzkar, muhasabaTongue, muhasabaEyes, sadaqah } }
   const [amolHistory, setAmolHistory] = useState(() => {
@@ -629,9 +633,16 @@ export default function IslamicPage({ currentUser, onBack }) {
       setCustomDuas(JSON.parse(localStorage.getItem(lsKey('islamic_custom_duas', uid))) || []);
       setIstighfarTap(Number(localStorage.getItem(lsKey(`islamic_istighfar_${bd.todayKey}`, uid))) || 0);
     } catch {}
-    if (!uid || !navigator.onLine) return;
+    if (!uid || !navigator.onLine) {
+      islamicHydratedRef.current = true;
+      return;
+    }
+    islamicHydratedRef.current = false;
     const unsub = onSnapshot(doc(db, 'islamicHub', uid), (snap) => {
-      if (!snap.exists()) return;
+      if (!snap.exists()) {
+        islamicHydratedRef.current = true;
+        return;
+      }
       const d = snap.data();
       if (d.city) { setCity(d.city); localStorage.setItem(lsKey('islamic_city'), d.city); }
       if (typeof d.hijriOffset === 'number') { setHijriOffset(d.hijriOffset); localStorage.setItem(lsKey('islamic_hijri_offset'), String(d.hijriOffset)); }
@@ -671,7 +682,7 @@ export default function IslamicPage({ currentUser, onBack }) {
       if (typeof d.lastCheckedMonth === 'string') {
         try { localStorage.setItem(lsKey('islamic_last_checked_month'), d.lastCheckedMonth); } catch {}
       }
-      if (typeof d.hpCoins === 'number' && typeof d.hpUpdatedAt === 'number' && d.hpUpdatedAt > hpUpdatedAtRef.current) {
+      if (typeof d.hpCoins === 'number' && (hpUpdatedAtRef.current === 0 || (d.hpUpdatedAt || 0) >= hpUpdatedAtRef.current)) {
         const safeHp = Math.max(0, d.hpCoins);
         setHpCoins(safeHp);
         hpUpdatedAtRef.current = d.hpUpdatedAt || Date.now();
@@ -698,7 +709,10 @@ export default function IslamicPage({ currentUser, onBack }) {
         const liveGunah = Array.isArray(lm.gunahLog) ? lm.gunahLog.reduce((s, g) => s + (g.recovered ? 0 : (g.weight || 0)), 0) : 0;
         setLiveMizanBonus({ liveNeki, liveGunah });
       }
-    }, () => {});
+      islamicHydratedRef.current = true;
+    }, () => {
+      islamicHydratedRef.current = true;
+    });
     return () => unsub();
   }, [currentUser?.uid]);
 
@@ -1131,6 +1145,7 @@ export default function IslamicPage({ currentUser, onBack }) {
       return;
     }
     const runHpTick = () => {
+      if (currentUser?.uid && !islamicHydratedRef.current) return;
       const nowMs = Date.now();
       const bdOffset = 6 * 3600000;
       const lastBd = new Date(hpLastTickRef.current + bdOffset);
