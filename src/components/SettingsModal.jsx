@@ -1,7 +1,6 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { auth, db } from '../firebase/firebase';
 import { signOut } from 'firebase/auth';
-import { terminate, clearIndexedDbPersistence } from 'firebase/firestore';
 import { getSyncQueue } from '../utils/localSyncManager';
 import { generatePDF } from '../utils/pdfGenerator';
 import { getIntervalTimes, formatTime12h, isFeatureActive, getFeatureTimeRemaining } from '../utils/helpers';
@@ -144,17 +143,7 @@ export default function SettingsModal({
         await signOut(auth);
       } catch {}
 
-      // 2. Terminate Firestore & clear its persistent IndexedDB cache directly
-      try {
-        if (db) {
-          await terminate(db);
-          await clearIndexedDbPersistence(db);
-        }
-      } catch (e) {
-        console.warn('Firestore termination warning:', e);
-      }
-
-      // 3. Clear LocalStorage and SessionStorage
+      // 2. Clear LocalStorage and SessionStorage (skip terminate(db) while mounted)
       try {
         localStorage.clear();
         sessionStorage.clear();
@@ -204,11 +193,11 @@ export default function SettingsModal({
         }
       }
 
-      // 8. Navigate explicitly to home '/' cleanly
-      window.location.href = '/';
+      // 8. Hard-redirect to home with clear_idb flag
+      window.location.replace('/?clear_idb=1&t=' + Date.now());
     } catch (err) {
       console.error('Failed to clear browser data:', err);
-      window.location.href = '/';
+      window.location.replace('/?clear_idb=1&t=' + Date.now());
     }
   };
 
