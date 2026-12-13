@@ -295,6 +295,9 @@ export default function IslamicPage({ currentUser, onBack }) {
   const [jamatTimes, setJamatTimes] = useState(() => {
     try { return JSON.parse(localStorage.getItem(lsKey('islamic_jamat_times'))) || {}; } catch { return {}; }
   });
+  const [customWaqtTimes, setCustomWaqtTimes] = useState(() => {
+    try { return JSON.parse(localStorage.getItem(lsKey('islamic_custom_waqt_times'))) || {}; } catch { return {}; }
+  });
   const [editingJamat, setEditingJamat] = useState(null);
   const [jamatInput, setJamatInput] = useState('');
 
@@ -626,6 +629,7 @@ export default function IslamicPage({ currentUser, onBack }) {
         if (fc) setForbiddenConfig({ sunriseMins: 15, zawalMins: 10, sunsetMins: 15, ...fc });
       } catch {}
       setJamatTimes(JSON.parse(localStorage.getItem(lsKey('islamic_jamat_times', uid))) || {});
+      setCustomWaqtTimes(JSON.parse(localStorage.getItem(lsKey('islamic_custom_waqt_times', uid))) || {});
       setSalatHistory(JSON.parse(localStorage.getItem(lsKey('islamic_salat_history', uid))) || {});
       setAmolHistory(JSON.parse(localStorage.getItem(lsKey('islamic_amol_history', uid))) || {});
       setQazaUmri(JSON.parse(localStorage.getItem(lsKey('islamic_qaza_umri', uid))) || { fajr: 0, dhuhr: 0, asr: 0, maghrib: 0, isha: 0, witr: 0 });
@@ -652,6 +656,7 @@ export default function IslamicPage({ currentUser, onBack }) {
         try { localStorage.setItem(lsKey('islamic_forbidden_config'), JSON.stringify(nextFc)); } catch {}
       }
       if (d.jamatTimes) { setJamatTimes(d.jamatTimes); localStorage.setItem(lsKey('islamic_jamat_times'), JSON.stringify(d.jamatTimes)); }
+      if (d.customWaqtTimes) { setCustomWaqtTimes(d.customWaqtTimes); localStorage.setItem(lsKey('islamic_custom_waqt_times'), JSON.stringify(d.customWaqtTimes)); }
       if (d.salatHistory) {
         setSalatHistory((prev) => {
           const merged = { ...prev };
@@ -1193,13 +1198,13 @@ export default function IslamicPage({ currentUser, onBack }) {
       for (let i = 0; i < PRAYERS_META.length; i++) {
         const p = PRAYERS_META[i];
         const nextP = PRAYERS_META[i + 1];
-        const rawStart = timings?.[p.key] ? timings[p.key].split(' ')[0] : p.defaultTime;
+        const rawStart = customWaqtTimes?.[p.id] || (timings?.[p.key] ? timings[p.key].split(' ')[0] : p.defaultTime);
         const [sh, sm] = rawStart.split(':').map(Number);
         const startMin = sh * 60 + sm;
         let endMin = 23 * 60 + 59;
         if (p.id === 'fajr') endMin = sunriseMin;
         else if (nextP) {
-          const rawNext = timings?.[nextP.key] ? timings[nextP.key].split(' ')[0] : nextP.defaultTime;
+          const rawNext = customWaqtTimes?.[nextP.id] || (timings?.[nextP.key] ? timings[nextP.key].split(' ')[0] : nextP.defaultTime);
           const [nh, nm] = rawNext.split(':').map(Number);
           endMin = nh * 60 + nm;
         }
@@ -4051,6 +4056,40 @@ export default function IslamicPage({ currentUser, onBack }) {
                           syncToCloud({ forbiddenConfig: nextFc });
                         }}
                         style={{ width: '100%', padding: '6px 8px', borderRadius: 8, border: '1px solid #CBD5E1', fontSize: 12, fontWeight: 700 }}
+                      />
+                    </div>
+                  ))}
+                </div>
+              </div>
+              <div style={{ marginTop: 14, paddingTop: 12, borderTop: '1px solid #E2E8F0' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
+                  <span style={{ fontSize: 12, fontWeight: 800, color: '#0F172A' }}>⏰ কাস্টম ওয়াক্ত সময় (ঐচ্ছিক)</span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setCustomWaqtTimes({});
+                      try { localStorage.removeItem(lsKey('islamic_custom_waqt_times')); } catch {}
+                      syncToCloud({ customWaqtTimes: {} });
+                    }}
+                    style={{ fontSize: 10.5, fontWeight: 700, color: '#DC2626', background: 'none', border: 'none', cursor: 'pointer' }}
+                  >
+                    Reset Auto
+                  </button>
+                </div>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: 8 }}>
+                  {PRAYERS_META.map((p) => (
+                    <div key={p.id}>
+                      <div style={{ fontSize: 10.5, color: '#64748B', marginBottom: 2, fontWeight: 700 }}>{p.name} ({p.bn})</div>
+                      <input
+                        type="time"
+                        value={customWaqtTimes[p.id] || ''}
+                        onChange={(e) => {
+                          const next = { ...customWaqtTimes, [p.id]: e.target.value };
+                          setCustomWaqtTimes(next);
+                          try { localStorage.setItem(lsKey('islamic_custom_waqt_times'), JSON.stringify(next)); } catch {}
+                          syncToCloud({ customWaqtTimes: next });
+                        }}
+                        style={{ width: '100%', padding: '5px 8px', borderRadius: 8, border: '1px solid #CBD5E1', fontSize: 12, fontWeight: 700 }}
                       />
                     </div>
                   ))}
