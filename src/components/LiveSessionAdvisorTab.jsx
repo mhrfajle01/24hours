@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { db } from '../firebase/firebase';
-import { doc, getDoc, setDoc } from 'firebase/firestore';
+import { doc, onSnapshot, setDoc } from 'firebase/firestore';
 
 const TYPE_NEKI = {
   'ফরজ': 0, // Counted once via salatHistory to prevent double counting
@@ -270,32 +270,43 @@ export default function LiveSessionAdvisorTab({ uid, todayKey: propTodayKey, mai
 
   const hydratedRef = useRef(false);
 
-  // Hydrate from Firestore on mount / uid change
+  // Hydrate & live-sync from Firestore on mount / uid change
   useEffect(() => {
-    if (!uid) return;
-    let active = true;
-    (async () => {
-      try {
-        const snap = await getDoc(doc(db, 'islamicHub', uid));
-        if (active && snap.exists()) {
-          const allMizan = snap.data()?.liveMizan || {};
-          setMizanHistory(allMizan);
-          const data = allMizan[todayKey];
-          if (data) {
-            if (data.completed) setCompleted(prev => ({ ...data.completed, ...prev }));
-            if (data.tasbihCounts) setTasbihCounts(prev => ({ ...data.tasbihCounts, ...prev }));
-            if (Array.isArray(data.gunahLog) && data.gunahLog.length) {
-              setGunahLog(prev => (prev.length ? prev : data.gunahLog));
-            }
-            if (Array.isArray(data.activityLog) && data.activityLog.length) {
-              setActivityLog(prev => (prev.length ? prev : data.activityLog));
-            }
+    if (!uid) {
+      hydratedRef.current = true;
+      return;
+    }
+    const mergeByUid = (localArr, cloudArr, isGunah = false) => {
+      const map = new Map();
+      [...cloudArr, ...localArr].forEach((item) => {
+        if (!item || !item.uid) return;
+        const existing = map.get(item.uid);
+        if (!existing) map.set(item.uid, item);
+        else if (isGunah) map.set(item.uid, { ...existing, ...item, recovered: Boolean(existing.recovered || item.recovered) });
+      });
+      return Array.from(map.values()).sort((a, b) => (b.uid || 0) - (a.uid || 0));
+    };
+    const unsub = onSnapshot(doc(db, 'islamicHub', uid), (snap) => {
+      if (snap.exists()) {
+        const allMizan = snap.data()?.liveMizan || {};
+        setMizanHistory(allMizan);
+        const data = allMizan[todayKey];
+        if (data) {
+          if (data.completed) setCompleted(prev => ({ ...data.completed, ...prev }));
+          if (data.tasbihCounts) setTasbihCounts(prev => ({ ...data.tasbihCounts, ...prev }));
+          if (Array.isArray(data.gunahLog)) {
+            setGunahLog(prev => mergeByUid(prev, data.gunahLog, true));
+          }
+          if (Array.isArray(data.activityLog)) {
+            setActivityLog(prev => mergeByUid(prev, data.activityLog, false));
           }
         }
-      } catch {}
-      if (active) hydratedRef.current = true;
-    })();
-    return () => { active = false; };
+      }
+      hydratedRef.current = true;
+    }, () => {
+      hydratedRef.current = true;
+    });
+    return () => unsub();
   }, [uid, todayKey]);
 
   const { liveBonus, liveGunah, nekiScore, gunahScore, netBalance } = useMemo(() => {
@@ -942,7 +953,7 @@ export default function LiveSessionAdvisorTab({ uid, todayKey: propTodayKey, mai
           ))}
         </div>
 
-        {gunahLog.slice(0, 4).map(g => (
+        {gunahLog.map(g => (
           <div
             key={g.uid}
             style={{

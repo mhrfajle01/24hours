@@ -281,6 +281,10 @@ const getBDNow = (hijriOffset = 0) => {
 export default function IslamicPage({ currentUser, onBack }) {
   const lsKey = (k, uid = currentUser?.uid) => (uid ? `${k}_${uid}` : `${k}_guest`);
   const [hijriOffset, setHijriOffset] = useState(() => Number(localStorage.getItem(lsKey('islamic_hijri_offset'))) || 0);
+  const [forbiddenConfig, setForbiddenConfig] = useState(() => {
+    try { return { sunriseMins: 15, zawalMins: 10, sunsetMins: 15, ...(JSON.parse(localStorage.getItem(lsKey('islamic_forbidden_config')) || 'null') || {}) }; }
+    catch { return { sunriseMins: 15, zawalMins: 10, sunsetMins: 15 }; }
+  });
   const [bd, setBd] = useState(() => getBDNow(Number(localStorage.getItem(lsKey('islamic_hijri_offset'))) || 0));
   const [city, setCity] = useState(() => localStorage.getItem(lsKey('islamic_city')) || 'Dhaka');
   const [timings, setTimings] = useState(() => {
@@ -613,6 +617,10 @@ export default function IslamicPage({ currentUser, onBack }) {
     try {
       setCity(localStorage.getItem(lsKey('islamic_city', uid)) || 'Dhaka');
       setHijriOffset(Number(localStorage.getItem(lsKey('islamic_hijri_offset', uid))) || 0);
+      try {
+        const fc = JSON.parse(localStorage.getItem(lsKey('islamic_forbidden_config', uid)) || 'null');
+        if (fc) setForbiddenConfig({ sunriseMins: 15, zawalMins: 10, sunsetMins: 15, ...fc });
+      } catch {}
       setJamatTimes(JSON.parse(localStorage.getItem(lsKey('islamic_jamat_times', uid))) || {});
       setSalatHistory(JSON.parse(localStorage.getItem(lsKey('islamic_salat_history', uid))) || {});
       setAmolHistory(JSON.parse(localStorage.getItem(lsKey('islamic_amol_history', uid))) || {});
@@ -622,13 +630,36 @@ export default function IslamicPage({ currentUser, onBack }) {
       setIstighfarTap(Number(localStorage.getItem(lsKey(`islamic_istighfar_${bd.todayKey}`, uid))) || 0);
     } catch {}
     if (!uid || !navigator.onLine) return;
-    getDoc(doc(db, 'islamicHub', currentUser.uid)).then(snap => {
+    const unsub = onSnapshot(doc(db, 'islamicHub', uid), (snap) => {
       if (!snap.exists()) return;
       const d = snap.data();
       if (d.city) { setCity(d.city); localStorage.setItem(lsKey('islamic_city'), d.city); }
       if (typeof d.hijriOffset === 'number') { setHijriOffset(d.hijriOffset); localStorage.setItem(lsKey('islamic_hijri_offset'), String(d.hijriOffset)); }
+      if (d.forbiddenConfig && typeof d.forbiddenConfig === 'object') {
+        const nextFc = { sunriseMins: 15, zawalMins: 10, sunsetMins: 15, ...d.forbiddenConfig };
+        setForbiddenConfig(nextFc);
+        try { localStorage.setItem(lsKey('islamic_forbidden_config'), JSON.stringify(nextFc)); } catch {}
+      }
       if (d.jamatTimes) { setJamatTimes(d.jamatTimes); localStorage.setItem(lsKey('islamic_jamat_times'), JSON.stringify(d.jamatTimes)); }
-      if (d.salatHistory) { setSalatHistory(d.salatHistory); localStorage.setItem(lsKey('islamic_salat_history'), JSON.stringify(d.salatHistory)); }
+      if (d.salatHistory) {
+        setSalatHistory((prev) => {
+          const merged = { ...prev };
+          Object.entries(d.salatHistory).forEach(([dateKey, dayObj]) => {
+            if (!dayObj || typeof dayObj !== 'object') return;
+            const localDay = merged[dateKey] || {};
+            const nextDay = { ...localDay };
+            Object.entries(dayObj).forEach(([wId, cloudVal]) => {
+              const localVal = localDay[wId];
+              const cloudTs = cloudVal?.markedAt || 0;
+              const localTs = localVal?.markedAt || 0;
+              if (!localVal || cloudTs >= localTs) nextDay[wId] = cloudVal;
+            });
+            merged[dateKey] = nextDay;
+          });
+          try { localStorage.setItem(lsKey('islamic_salat_history'), JSON.stringify(merged)); } catch {}
+          return merged;
+        });
+      }
       if (Array.isArray(d[`claimedAchs_${curMonthKey}`])) {
         const cloudAchs = d[`claimedAchs_${curMonthKey}`];
         setClaimedAchs((prev) => {
@@ -667,7 +698,8 @@ export default function IslamicPage({ currentUser, onBack }) {
         const liveGunah = Array.isArray(lm.gunahLog) ? lm.gunahLog.reduce((s, g) => s + (g.recovered ? 0 : (g.weight || 0)), 0) : 0;
         setLiveMizanBonus({ liveNeki, liveGunah });
       }
-    }).catch(() => {});
+    }, () => {});
+    return () => unsub();
   }, [currentUser?.uid]);
 
   const syncToCloud = (patch) => {
@@ -861,8 +893,8 @@ export default function IslamicPage({ currentUser, onBack }) {
     let newDelta = 0;
     let isOnTime = false;
     if (nextStatus) {
-      const now = new Date();
-      const curMin = now.getHours() * 60 + now.getMinutes();
+      const bdNow = getBDNow(hijriOffset);
+      const curMin = bdNow.hours * 60 + bdNow.minutes;
       const pMeta = PRAYERS_META.find((p) => p.id === id);
       if (pMeta && selectedDate === bd.todayKey) {
         const idx = PRAYERS_META.findIndex((p) => p.id === id);
@@ -1106,7 +1138,8 @@ export default function IslamicPage({ currentUser, onBack }) {
       const midnightTs = lastBd.getTime() - bdOffset;
 
       const effectiveNow = Math.min(nowMs, midnightTs);
-      const ticks = Math.floor((effectiveNow - hpLastTickRef.current) / 5000);
+      const rawTicks = Math.floor((effectiveNow - hpLastTickRef.current) / 5000);
+      const ticks = Math.min(rawTicks, 1);
 
       if (ticks < 1) {
         if (nowMs > midnightTs) {
@@ -1136,8 +1169,8 @@ export default function IslamicPage({ currentUser, onBack }) {
         return;
       }
 
-      const now = new Date();
-      const curMin = now.getHours() * 60 + now.getMinutes();
+      const bdNow = getBDNow(hijriOffset);
+      const curMin = bdNow.hours * 60 + bdNow.minutes;
       const sr = timings?.Sunrise ? timings.Sunrise.split(' ')[0] : '06:15';
       const [srh, srm] = sr.split(':').map(Number);
       const sunriseMin = srh * 60 + srm;
@@ -1470,7 +1503,7 @@ export default function IslamicPage({ currentUser, onBack }) {
                   ? (hpDeltaBadge.val >= 0 ? `+${hpDeltaBadge.val}` : hpDeltaBadge.val)
                   : hpTickerStatus === 'bonus'
                     ? '+10/5s'
-                    : `-${5 * activePendingWaqts.length}/5s`}
+                    : `-${hpConfig.livePenaltyPer5s * activePendingWaqts.length}/5s`}
               </span>
             )}
           </button>
@@ -1539,6 +1572,28 @@ export default function IslamicPage({ currentUser, onBack }) {
           const [jh, jm] = jRaw.split(':').map(Number);
           if (!Number.isNaN(jh) && !Number.isNaN(jm)) jMin = jh * 60 + jm;
         }
+        const parseMin = (raw, fb) => {
+          const [h, m] = (raw || fb).split(' ')[0].split(':').map(Number);
+          return (!Number.isNaN(h) && !Number.isNaN(m)) ? h * 60 + m : 0;
+        };
+        const srMin = parseMin(timings?.Sunrise, '06:15');
+        const dhMin = parseMin(timings?.Dhuhr, '12:00');
+        const mgMin = parseMin(timings?.Maghrib, '17:30');
+        const srEnd = srMin + (Number(forbiddenConfig.sunriseMins) || 15);
+        const zwStart = dhMin - (Number(forbiddenConfig.zawalMins) || 10);
+        const ssStart = mgMin - (Number(forbiddenConfig.sunsetMins) || 15);
+        let forbiddenLabel = null;
+        let forbiddenRem = 0;
+        if (curMin >= srMin && curMin < srEnd) {
+          forbiddenLabel = 'সূর্যোদয় (ইশরাকের আগে)';
+          forbiddenRem = srEnd - curMin;
+        } else if (curMin >= zwStart && curMin < dhMin) {
+          forbiddenLabel = 'দ্বিপ্রহর / যাওয়াল (যোহরের আগে)';
+          forbiddenRem = dhMin - curMin;
+        } else if (curMin >= ssStart && curMin < mgMin) {
+          forbiddenLabel = 'সূর্যাস্ত (মাগরিবের আগে)';
+          forbiddenRem = mgMin - curMin;
+        }
         return (
           <div style={{ maxWidth: 1100, margin: '10px auto 0', padding: '0 14px' }}>
             <div style={{
@@ -1552,12 +1607,16 @@ export default function IslamicPage({ currentUser, onBack }) {
               gap: 6,
             }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 6, fontSize: 12 }}>
-                <span style={{ fontWeight: 800, color: '#065F46' }}>
-                  {curW
-                    ? `⏰ ${curW.p.name} (${curW.p.bn}): ${fmt12h(curW.rawStart)} – ${fmt12h(curW.rawEnd)} • বাকি ${fmtRem(curW.endMin - curMin)}`
-                    : curMin < fajrStartMin
-                      ? `🌙 পরবর্তী ওয়াক্ত: Fajr (${fmt12h(fajrRawStart)}) • বাকি ${fmtRem(fajrStartMin - curMin)}`
-                      : '🌙 এখন কোনো ওয়াক্ত চালু নেই (রাত ১২:০০টা – ফজর)'}
+                <span style={{ fontWeight: 800, color: forbiddenLabel ? '#DC2626' : '#065F46' }}>
+                  {forbiddenLabel
+                    ? `⛔ সালাতের নিষিদ্ধ সময়: ${forbiddenLabel} • বাকি ${fmtRem(forbiddenRem)}`
+                    : curW
+                      ? `⏰ ${curW.p.name} (${curW.p.bn}): ${fmt12h(curW.rawStart)} – ${fmt12h(curW.rawEnd)} • বাকি ${fmtRem(curW.endMin - curMin)}`
+                      : curMin >= srEnd && curMin < zwStart
+                        ? `☀️ ইশরাক / চাশত (নফল) • পরবর্তী ওয়াক্ত: Dhuhr (${fmt12h(timings?.Dhuhr?.split(' ')[0] || '12:00')}) • বাকি ${fmtRem(dhMin - curMin)}`
+                        : curMin < fajrStartMin
+                          ? `🌙 তাহাজ্জুদ / ফজর অপেক্ষমান • পরবর্তী ওয়াক্ত: Fajr (${fmt12h(fajrRawStart)}) • বাকি ${fmtRem(fajrStartMin - curMin)}`
+                          : '🌙 রাতের সময় • পরবর্তী ওয়াক্ত: Fajr'}
                 </span>
                 {(curW || curMin < fajrStartMin) && (
                   <span style={{ fontWeight: 700, fontSize: 11.5, color: jMin !== null ? '#0F766E' : '#64748B', background: '#F0FDF4', padding: '2px 8px', borderRadius: 999, border: '1px solid #CCFBF1' }}>
@@ -2620,7 +2679,7 @@ export default function IslamicPage({ currentUser, onBack }) {
                   ? (hpDeltaBadge.val >= 0 ? `+${hpDeltaBadge.val}` : hpDeltaBadge.val)
                   : hpTickerStatus === 'bonus'
                     ? '+10/5s'
-                    : `-${5 * activePendingWaqts.length}/5s`}
+                    : `-${hpConfig.livePenaltyPer5s * activePendingWaqts.length}/5s`}
               </span>
             )}
           </button>
@@ -3901,7 +3960,7 @@ export default function IslamicPage({ currentUser, onBack }) {
                   ? (hpDeltaBadge.val >= 0 ? `+${hpDeltaBadge.val}` : hpDeltaBadge.val)
                   : hpTickerStatus === 'bonus'
                     ? '+10/5s'
-                    : `-${5 * activePendingWaqts.length}/5s`}
+                    : `-${hpConfig.livePenaltyPer5s * activePendingWaqts.length}/5s`}
               </span>
             )}
           </button>
@@ -3953,6 +4012,34 @@ export default function IslamicPage({ currentUser, onBack }) {
                     {off === 0 ? 'Auto' : off > 0 ? `+${off}d` : `${off}d`}
                   </button>
                 ))}
+              </div>
+              <div style={{ marginTop: 14, paddingTop: 12, borderTop: '1px solid #E2E8F0' }}>
+                <div style={{ fontSize: 12, fontWeight: 800, color: '#0F172A', marginBottom: 6 }}>⛔ সালাতের নিষিদ্ধ সময় (মিনিট)</div>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 8 }}>
+                  {[
+                    { key: 'sunriseMins', label: 'সূর্যোদয় (+)' },
+                    { key: 'zawalMins', label: 'যাওয়াল (-)' },
+                    { key: 'sunsetMins', label: 'সূর্যাস্ত (-)' },
+                  ].map((item) => (
+                    <div key={item.key}>
+                      <div style={{ fontSize: 10.5, color: '#64748B', marginBottom: 3, fontWeight: 700 }}>{item.label}</div>
+                      <input
+                        type="number"
+                        min={1}
+                        max={60}
+                        value={forbiddenConfig[item.key] ?? 15}
+                        onChange={(e) => {
+                          const val = Math.max(1, Math.min(60, Number(e.target.value) || 1));
+                          const nextFc = { ...forbiddenConfig, [item.key]: val };
+                          setForbiddenConfig(nextFc);
+                          try { localStorage.setItem(lsKey('islamic_forbidden_config'), JSON.stringify(nextFc)); } catch {}
+                          syncToCloud({ forbiddenConfig: nextFc });
+                        }}
+                        style={{ width: '100%', padding: '6px 8px', borderRadius: 8, border: '1px solid #CBD5E1', fontSize: 12, fontWeight: 700 }}
+                      />
+                    </div>
+                  ))}
+                </div>
               </div>
             </div>
 
@@ -4102,7 +4189,7 @@ export default function IslamicPage({ currentUser, onBack }) {
                   ? (hpDeltaBadge.val >= 0 ? `+${hpDeltaBadge.val}` : hpDeltaBadge.val)
                   : hpTickerStatus === 'bonus'
                     ? '+10/5s'
-                    : `-${5 * activePendingWaqts.length}/5s`}
+                    : `-${hpConfig.livePenaltyPer5s * activePendingWaqts.length}/5s`}
               </span>
             )}
           </button>
